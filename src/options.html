@@ -122,7 +122,10 @@
           <input id="gatewayUrl" type="text" placeholder="https://claw.example.com" autocomplete="off" spellcheck="false" />
           <button id="test">Test</button>
         </div>
-        <div class="hint">The address you use to open the OpenClaw Control UI. <code>https://</code> becomes <code>wss://</code> automatically.</div>
+        <div class="hint">The Gateway address used to send messages. <code>https://</code> becomes <code>wss://</code> automatically.</div>
+        <label for="controlUiUrl">Control UI URL (optional)</label>
+        <input id="controlUiUrl" type="text" placeholder="https://claw.example.com" autocomplete="off" spellcheck="false" />
+        <div class="hint">Where you normally open OpenClaw to view threads. Used for “Open thread” links. Leave blank to use the Gateway URL.</div>
         <div id="testStatus" class="status"></div>
       </section>
 
@@ -131,7 +134,7 @@
         <label for="token">Gateway token</label>
         <input id="token" type="password" placeholder="Paste once — it is deleted after pairing" autocomplete="off" />
         <div class="hint">
-          Used once to obtain a device token limited to <code>operator.write</code>. It is removed from storage right after pairing;
+          Used once to obtain a read/write device token. Read lists agents and threads; write creates and sends chats. It is removed from storage right after pairing;
           only the device token stays.
         </div>
         <div class="row" style="margin-top: 12px">
@@ -161,8 +164,11 @@
         <summary>Advanced</summary>
         <label for="agentId">Agent id</label>
         <input id="agentId" type="text" placeholder="main" autocomplete="off" spellcheck="false" />
+        <label for="browserBindingProfile">Browser tool binding profile</label>
+        <input id="browserBindingProfile" type="text" placeholder="contabo-headed" autocomplete="off" spellcheck="false" />
+        <div class="hint">Gateway profile used for the required browser-copilot tab binding. Keep the Profile that is configured for workstation browser control.</div>
         <label for="scopes">Scopes</label>
-        <input id="scopes" type="text" placeholder="operator.write" autocomplete="off" spellcheck="false" />
+        <input id="scopes" type="text" placeholder="operator.read, operator.write" autocomplete="off" spellcheck="false" />
         <div class="hint">Comma separated. <code>operator.write</code> is the minimum that can create a chat with a device token.</div>
         <div id="advStatus" class="status"></div>
         <hr style="border:0;border-top:1px solid var(--line);margin:18px 0" />
@@ -178,6 +184,8 @@
       <section class="step" id="statusCard">
         <h2>Status</h2>
         <div id="statusGrid" class="hint" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace"></div>
+        <div id="versionLine" class="hint" style="margin-top:10px"></div>
+        <button id="reloadExtension" style="margin-top:10px">Reload this extension</button>
         <button id="refresh" style="margin-top:10px">Refresh</button>
       </section>
     </main>

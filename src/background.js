@@ -8,16 +8,17 @@ import {
   GatewayProtocolRequestError,
 } from "@openclaw/gateway-client/browser";
 import { PROTOCOL_VERSION } from "@openclaw/gateway-protocol/version";
+import { LIMITS, buildSendRequest, browserToolBinding, summarizeAgents, summarizeSessions, threadUrl, imageAttachment, messageText, normalizeHistory, summarizeModels, validateSelectors, normalizePendingInputs } from "./shared.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
 const DEFAULTS = {
   gatewayUrl: "",
+  controlUiUrl: "",
+  browserBindingProfile: "contabo-headed",
   agentId: "main",
-  // operator.write is the narrowest scope that can create a chat from a device
-  // token: operator.sessions.write requires a verified user profile, which a
-  // device-authenticated client does not have.
-  scopes: ["operator.write"],
+  // Read allows agent/thread discovery; write allows creating and sending chats.
+  scopes: ["operator.read", "operator.write"],
   token: "",
 };
 
@@ -35,7 +36,7 @@ const CLIENT = {
   deviceFamily: "browser",
 };
 
-const CAPS = IS_FIREFOX ? [] : ["run-tool-bindings", "session-scoped-events"];
+const CAPS = IS_FIREFOX ? [] : ["run-tool-bindings", "session-scoped-events", "chat-input-custody-v1", "chat-history-queue-observation"];
 
 // ---------------------------------------------------------------- base64url
 
@@ -252,7 +253,13 @@ async function connect({ onEvent } = {}) {
       if (helloOk?.auth?.deviceToken) setConfig({ token: "" }).catch(() => {});
       auth
         .acceptHello(helloOk, ctx.plan)
-        .then(() => helloResolve(helloOk))
+        .then(() => {
+          if (client._s2ocSubscribed) client._s2ocSubscribed.clear();
+          else client._s2ocSubscribed = new Set();
+          setTimeout(() => applySubscriptions(client).catch(() => {}), 0);
+          setTimeout(() => applySubscriptions(client).catch(() => {}), 1500);
+          helloResolve(helloOk);
+        })
         .catch((err) => helloReject(err));
     },
     onConnectFailure: (err) => {
@@ -272,6 +279,15 @@ async function connect({ onEvent } = {}) {
 let live = null;
 let lastError = "";
 
+function broadcastEvent(event) {
+  try {
+    const result = ext.runtime.sendMessage({ type: "gateway:event", event });
+    if (result && typeof result.catch === "function") result.catch(() => {});
+  } catch {
+    /* no extension page is listening */
+  }
+}
+
 async function ensureConnected({ onEvent } = {}) {
   if (live?.client?.connected && live.ready) return live;
   try {
@@ -281,14 +297,15 @@ async function ensureConnected({ onEvent } = {}) {
   }
   live = null;
 
-  const conn = await connect({ onEvent });
+  const conn = await connect({ onEvent: onEvent || broadcastEvent });
   const timer = new Promise((_, reject) =>
     setTimeout(() => reject(new Error("timeout: the gateway never completed the handshake")), 15000),
   );
 
   conn.client.start();
+  let helloOk;
   try {
-    await Promise.race([conn.hello, timer]);
+    helloOk = await Promise.race([conn.hello, timer]);
   } catch (err) {
     try {
       conn.client.stop();
@@ -297,7 +314,8 @@ async function ensureConnected({ onEvent } = {}) {
     }
     throw err;
   }
-  live = { client: conn.client, ready: true, getPlan: conn.getPlan };
+  live = { client: conn.client, ready: true, hello: helloOk, getPlan: conn.getPlan };
+  setTimeout(() => applySubscriptions(conn.client).catch(() => {}), 300);
   return live;
 }
 
@@ -327,81 +345,495 @@ async function setSitePref(host, includePageText) {
 
 // ------------------------------------------------------------------ extract
 
-// Runs in the page (activeTab + scripting). Selection wins over page text.
+// Runs in the page (activeTab + scripting). Both values are returned so the
+// composer can independently include the selection and the readable page.
 function pageExtract() {
   const sel = String(window.getSelection ? window.getSelection().toString() : "").trim();
-  if (sel) return { selection: sel.slice(0, 60000), content: "" };
-  const pick =
-    document.querySelector("article") ||
-    document.querySelector("main") ||
-    document.body;
+  const pick = document.querySelector("article") || document.querySelector("main") || document.body;
   const text = (pick?.innerText || "").replace(/\n{3,}/g, "\n\n").trim();
-  return { selection: "", content: text.slice(0, 20000) };
+  return { selection: sel.slice(0, 60000), content: text.slice(0, 100000) };
 }
 
-async function readTab(tab, wantSelectionOnly) {
+function pageSelectionExtract() {
+  return String(window.getSelection ? window.getSelection().toString() : "").trim();
+}
+
+async function readSelection(tab) {
+  const [{ result } = {}] = await ext.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: pageSelectionExtract,
+  });
+  return String(result || "");
+}
+
+async function readTab(tab) {
   const [{ result } = {}] = await ext.scripting.executeScript({
     target: { tabId: tab.id },
     func: pageExtract,
   });
   const r = result || { selection: "", content: "" };
   return {
+    tabId: tab.id,
     url: tab.url,
     title: tab.title,
-    selection: r.selection,
-    content: wantSelectionOnly ? "" : r.content,
+    selection: r.selection || "",
+    content: r.content || "",
   };
 }
 
-function composeMessage({ prompt, page }) {
-  const lines = [];
-  if (prompt) lines.push(prompt.trim());
-  lines.push("");
-  lines.push("---");
-  lines.push(`From: ${page.title || "(untitled)"}`);
-  lines.push(page.url);
-  const body = page.selection || page.content;
-  if (body) {
-    lines.push("");
-    lines.push(page.selection ? "Selected text:" : "Page text:");
-    lines.push(body);
+const transientStore = ext.storage.session || ext.storage.local;
+
+const SUBSCRIPTIONS_KEY = "subscriptions";
+
+async function loadRegistry() {
+  const stored = await transientStore.get(SUBSCRIPTIONS_KEY);
+  return { ...(stored?.[SUBSCRIPTIONS_KEY] || {}) };
+}
+
+async function persistRegistry(registry) {
+  await transientStore.set({ [SUBSCRIPTIONS_KEY]: registry });
+}
+
+function subscriptionId(key) {
+  return `s2oc:${key}`;
+}
+
+async function subscribeSession(client, key, agentId) {
+  if (!key || !client) return false;
+  const registry = await loadRegistry();
+  registry[key] = { agentId: agentId || "", updatedAt: Date.now() };
+  await persistRegistry(registry);
+  if (client._s2ocSubscribed?.has(key)) return true;
+  try {
+    const result = await client.request("sessions.messages.subscribe", {
+      subscriptionId: subscriptionId(key),
+      key,
+      ...(agentId ? { agentId } : {}),
+    });
+    if (result?.subscribed === false) return false;
+    client._s2ocSubscribed = client._s2ocSubscribed || new Set();
+    client._s2ocSubscribed.add(key);
+    return true;
+  } catch {
+    return false;
   }
-  return lines.join("\n");
+}
+
+async function unsubscribeSession(key) {
+  if (!key) return { ok: true };
+  const registry = await loadRegistry();
+  delete registry[key];
+  await persistRegistry(registry);
+  const client = live?.client;
+  try {
+    client?._s2ocSubscribed?.delete(key);
+    if (client?.connected) {
+      await client.request("sessions.messages.unsubscribe", { subscriptionId: subscriptionId(key), key });
+    }
+  } catch {
+    /* ignore */
+  }
+  return { ok: true };
+}
+
+async function clearRegistry() {
+  await transientStore.remove(SUBSCRIPTIONS_KEY);
+  live?.client?._s2ocSubscribed?.clear();
+}
+
+async function applySubscriptions(client) {
+  if (!client?.connected || client._s2ocApplying) return;
+  client._s2ocApplying = true;
+  try {
+    client._s2ocSubscribed = client._s2ocSubscribed || new Set();
+    const registry = await loadRegistry();
+    for (const [key, entry] of Object.entries(registry)) {
+      if (client._s2ocSubscribed.has(key)) continue;
+      try {
+        const result = await client.request("sessions.messages.subscribe", {
+          subscriptionId: subscriptionId(key),
+          key,
+          ...(entry?.agentId ? { agentId: entry.agentId } : {}),
+        });
+        if (result?.subscribed !== false) client._s2ocSubscribed.add(key);
+      } catch {
+        /* retry later */
+      }
+    }
+  } finally {
+    client._s2ocApplying = false;
+  }
+}
+
+async function sessionHistory(msg = {}) {
+  try {
+    const cfg = await getConfig();
+    const sessionKey = String(msg.sessionKey || "").trim();
+    if (!sessionKey) return { ok: false, error: "Choose a thread to load history." };
+    const agentId = String(msg.agentId || cfg.agentId || "").trim();
+    const limit = Math.min(Math.max(Number(msg.limit) || 50, 1), 200);
+    const { client } = await ensureConnected();
+    const params = { sessionKey, agentId, limit };
+    if (msg.sessionId && msg.messageId) params.sessionId = String(msg.sessionId);
+    const result = await client.request("chat.history", params);
+    return {
+      ok: true,
+      sessionKey,
+      sessionId: result?.sessionId || (msg.sessionId ? String(msg.sessionId) : null),
+      sessionInfo: result?.sessionInfo || null,
+      turns: normalizeHistory(result, limit),
+      inFlight: result?.inFlightRun || null,
+      pendingInputs: normalizePendingInputs(result),
+      agentId,
+    };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+async function sessionPending(msg = {}) {
+  try {
+    const cfg = await getConfig();
+    const sessionKey = String(msg.sessionKey || "").trim();
+    if (!sessionKey) return { ok: false, error: "Choose a thread to load queued messages." };
+    const agentId = String(msg.agentId || cfg.agentId || "").trim();
+    const { client } = await ensureConnected();
+    const params = { sessionKey, agentId, limit: 1 };
+    if (msg.sessionId && msg.messageId) params.sessionId = String(msg.sessionId);
+    const result = await client.request("chat.history", params);
+    return {
+      ok: true,
+      sessionKey,
+      sessionId: result?.sessionId || (msg.sessionId ? String(msg.sessionId) : null),
+      inFlight: result?.inFlightRun || null,
+      pendingInputs: normalizePendingInputs(result),
+    };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+async function sessionAbort(msg = {}) {
+  try {
+    const sessionKey = String(msg.sessionKey || "").trim();
+    const runId = String(msg.runId || "").trim();
+    if (!sessionKey) return { ok: false, error: "Choose a thread to stop." };
+    if (!runId) return { ok: false, error: "No active run to stop." };
+    const { client } = await ensureConnected();
+    const params = { sessionKey, runId };
+    if (msg.sessionId) params.sessionId = String(msg.sessionId);
+    const result = await client.request("chat.abort", params);
+    return {
+      ok: true,
+      sessionKey,
+      runId,
+      aborted: result?.aborted ?? true,
+      status: String(result?.status || ""),
+      runIds: Array.isArray(result?.runIds) ? result.runIds : [],
+      result: result || null,
+    };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+async function sessionSteerNow(msg = {}) {
+  try {
+    const cfg = await getConfig();
+    const sessionKey = String(msg.sessionKey || "").trim();
+    const runId = String(msg.runId || "").trim();
+    if (!sessionKey) return { ok: false, error: "Choose a thread." };
+    if (!runId) return { ok: false, error: "No queued message to send now." };
+    const agentId = String(msg.agentId || cfg.agentId || "").trim();
+    const { client } = await ensureConnected();
+    const params = { sessionKey, runId };
+    if (agentId) params.agentId = agentId;
+    if (msg.sessionId) params.sessionId = String(msg.sessionId);
+    if (msg.retryQueued) params.retryQueued = true;
+    const result = await client.request("chat.steerNow", params);
+    return {
+      ok: true,
+      sessionKey,
+      runId,
+      status: String(result?.status || ""),
+      tools: Array.isArray(result?.tools) ? result.tools.map((t) => String(t)) : [],
+      reason: String(result?.reason || ""),
+      result: result || null,
+    };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+async function listModels(msg = {}) {
+  try {
+    const cfg = await getConfig();
+    const agentId = String(msg.agentId || cfg.agentId || "").trim();
+    const { client } = await ensureConnected();
+    const result = await client.request("models.list", agentId ? { agentId } : {});
+    return { ok: true, models: summarizeModels(result) };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+
+async function savePendingContext(tabId, context) {
+  if (!tabId) return;
+  await transientStore.set({ [`pendingContext:${tabId}`]: { ...context, tabId, createdAt: Date.now() } });
+}
+
+async function consumePendingContext(tabId) {
+  if (!tabId) return null;
+  const key = `pendingContext:${tabId}`;
+  const stored = await transientStore.get(key);
+  const value = stored?.[key] || null;
+  if (value) await transientStore.remove(key);
+  return value;
+}
+
+function assertAttachmentLimits(attachments, policy) {
+  if (!policy) return;
+  for (const attachment of attachments || []) {
+    if (attachment.type === "image" && Number.isFinite(policy.maxImageBytes) && attachment.sizeBytes > policy.maxImageBytes) {
+      throw new Error(`Screenshot is too large (${attachment.sizeBytes} bytes; limit ${policy.maxImageBytes}).`);
+    }
+    if (Number.isFinite(policy.maxBytes) && attachment.sizeBytes > policy.maxBytes) {
+      throw new Error(`Attachment ${attachment.fileName} is too large (${attachment.sizeBytes} bytes; limit ${policy.maxBytes}).`);
+    }
+  }
 }
 
 // -------------------------------------------------------------------- send
 
-async function send({ prompt, includePageText = false, ignoreSelection = false, tabId }) {
+async function send(input = {}) {
   const cfg = await getConfig();
   const tabs = await ext.tabs.query({ active: true, currentWindow: true });
-  const tab = tabId ? await ext.tabs.get(tabId) : tabs[0];
-  if (!tab) throw new Error("no active tab");
+  const tab = input.tabId ? await ext.tabs.get(input.tabId) : tabs[0];
+  if (!tab) throw new Error("No active tab to capture.");
+  if (!tab.url || !/^https?:/i.test(tab.url)) {
+    throw new Error("This page cannot be captured. Open a normal http(s) page.");
+  }
 
-  const page = await readTab(tab, false);
-  if (ignoreSelection) page.selection = "";
-  if (!includePageText) page.content = "";
-  const message = composeMessage({ prompt, page });
-
-  const { client } = await ensureConnected();
-  const key = `browser-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-  const created = await client.request("sessions.create", {
-    agentId: cfg.agentId,
-    key,
-    idempotencyKey: crypto.randomUUID(),
-    message,
+  const captured = await readTab(tab);
+  const destination = input.destination || (input.sessionKey || input.threadKey ? "existing" : "new");
+  const agentId = String(input.agentId || cfg.agentId || "").trim();
+  const options = {
+    includeSelection: input.includeSelection ?? !input.ignoreSelection,
+    includePageText: Boolean(input.includePageText),
+    includeScreenshot: Boolean(input.includeScreenshot),
+    screenshotDataUrl: input.screenshotDataUrl || "",
+  };
+  const page = {
+    url: captured.url,
+    title: captured.title,
+    selection: options.includeSelection ? captured.selection : "",
+    pageText: options.includePageText ? captured.content : "",
+  };
+  const built = buildSendRequest({
+    prompt: input.prompt || "",
+    page,
+    options,
+    agentId,
+    destination,
+    sessionKey: input.sessionKey || input.threadKey || "",
+    browserBinding: browserToolBinding({
+      tabId: tab.id,
+      profile: cfg.browserBindingProfile || "contabo-headed",
+    }),
+    idempotencyKey: input.idempotencyKey || crypto.randomUUID(),
+    queueMode: input.queueMode,
   });
 
-  const sessionKey = created?.sessionKey || created?.key || `agent:${cfg.agentId}:${key}`;
-  const prefix = `agent:${cfg.agentId}:`;
-  const rest = sessionKey.startsWith(prefix) ? sessionKey.slice(prefix.length) : key;
-  let base = cfg.gatewayUrl.replace(/\/+$/, "");
-  if (base.startsWith("ws://")) base = "http://" + base.slice(5);
-  else if (base.startsWith("wss://")) base = "https://" + base.slice(6);
-  const openUrl = base
-    ? `${base}/chat/${encodeURIComponent(cfg.agentId)}/~key/${encodeURIComponent(rest)}`
-    : "";
+  const { client, hello } = await ensureConnected();
+  assertAttachmentLimits(built.attachments, hello?.policy?.attachments);
 
-  return { sessionKey, openUrl, title: page.title };
+  const identity = await loadIdentity();
+  const stored = await tokenStore.load({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" });
+  const scopes = stored?.scopes?.length ? stored.scopes : cfg.scopes;
+  const checked = validateSelectors({
+    model: input.model,
+    thinkingLevel: input.thinkingLevel,
+    permissionMode: input.permissionMode,
+    scopes,
+  });
+  if (!checked.ok) {
+    return { ok: false, error: checked.error, sessionKey: built.sessionKey || "", agentId, threadCreated: false };
+  }
+  const selectors = checked.value;
+  const hasSelectors = Object.keys(selectors).length > 0;
+
+  let response;
+  let sessionKey = built.sessionKey;
+  let threadCreated = false;
+  let method = built.method;
+  let subscribed = false;
+  if (built.method === "sessions.create") {
+    const key = built.sessionKey;
+    const created = await client.request("sessions.create", {
+      key,
+      agentId,
+      idempotencyKey: crypto.randomUUID(),
+      ...selectors,
+      category: "Browser",
+    });
+    sessionKey = created?.key || created?.sessionKey || key;
+    threadCreated = true;
+    method = "chat.send";
+  } else if (hasSelectors) {
+    try {
+      await client.request("sessions.patch", { key: sessionKey, agentId, ...selectors });
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Could not apply session settings: ${String(err?.message || err)}`,
+        sessionKey,
+        agentId,
+        threadCreated: false,
+      };
+    }
+  }
+  subscribed = await subscribeSession(client, sessionKey, agentId);
+  const openUrl = threadUrl({ gatewayUrl: cfg.gatewayUrl, controlUiUrl: cfg.controlUiUrl, sessionKey, agentId });
+  try {
+    const sendParams = {
+      sessionKey,
+      agentId,
+      message: built.message,
+      ...(built.attachments.length ? { attachments: built.attachments } : {}),
+      toolBindings: built.params.toolBindings,
+      idempotencyKey: built.params.idempotencyKey,
+    };
+    if (built.method !== "sessions.create" && built.params.queueMode) sendParams.queueMode = built.params.queueMode;
+    if (built.method === "chat.send" && input.sessionId) sendParams.expectedSessionId = String(input.sessionId);
+    response = await client.request("chat.send", sendParams);
+  } catch (err) {
+    return {
+      ok: false,
+      error: String(err?.message || err),
+      threadCreated,
+      sessionKey,
+      openUrl,
+      agentId,
+      method,
+      subscribed,
+      attachmentCount: built.attachments.length,
+    };
+  }
+
+  if (method === "sessions.create" && response?.runStarted === false) {
+    return {
+      ok: false,
+      error: response?.runError?.message || "The thread was created, but the first message did not start.",
+      threadCreated: true,
+      sessionKey,
+      openUrl,
+      agentId,
+      method,
+      subscribed,
+      attachmentCount: built.attachments.length,
+    };
+  }
+
+  return {
+    ok: true,
+    sessionKey,
+    openUrl,
+    agentId,
+    method,
+    subscribed,
+    threadCreated,
+    runStarted: response?.runStarted,
+    runId: response?.runId || null,
+    sessionId: response?.sessionId || input.sessionId || null,
+    queueMode: built.queueMode || null,
+    responseStatus: String(response?.status || ""),
+    interruptedActiveRun: Boolean(response?.interruptedActiveRun),
+    attachmentCount: built.attachments.length,
+    pageTitle: captured.title,
+  };
+}
+
+async function listAgents() {
+  try {
+    const cfg = await getConfig();
+    const { client } = await ensureConnected();
+    const result = await client.request("agents.list", {});
+    return { ok: true, ...summarizeAgents(result, cfg.agentId) };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+async function listSessions(msg = {}) {
+  try {
+    const cfg = await getConfig();
+    const agentId = String(msg.agentId || cfg.agentId || "").trim();
+    const { client } = await ensureConnected();
+    const result = await client.request("sessions.list", {
+      agentId,
+      limit: Math.min(Math.max(Number(msg.limit) || 15, 1), 30),
+      sortBy: "activity",
+      includeDerivedTitles: true,
+      includeLastMessage: true,
+    });
+    return { ok: true, sessions: summarizeSessions(result, Math.min(Math.max(Number(msg.limit) || 15, 1), 30)) };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, needsPairing: info.needsPairing, requestId: info.requestId };
+  }
+}
+
+async function captureScreenshot(tab) {
+  const dataUrl = await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const attachment = imageAttachment({ dataUrl, fileName: "screenshot.png" });
+  if (attachment.sizeBytes > LIMITS.screenshotBytes) {
+    throw new Error(`Screenshot is too large (${attachment.sizeBytes} bytes; limit ${LIMITS.screenshotBytes}).`);
+  }
+  return { dataUrl, sizeBytes: attachment.sizeBytes };
+}
+
+function notifyContextUpdated(tabId, context) {
+  try {
+    const result = ext.runtime.sendMessage({ type: "context:updated", tabId, context });
+    if (result && typeof result.catch === "function") result.catch(() => {});
+  } catch {
+    /* panel is not open */
+  }
+}
+
+async function reportComposerError(err) {
+  lastError = String(err?.message || err);
+  try {
+    await ext.action?.setBadgeText?.({ text: "!" });
+    await ext.action?.setBadgeBackgroundColor?.({ color: "#b3261e" });
+    await ext.action?.setTitle?.({ title: `Send to OpenClaw — ${lastError}` });
+  } catch {
+    /* badge polish is best-effort */
+  }
+}
+
+async function openComposer(tab) {
+  if (ext.sidePanel?.open) {
+    await ext.sidePanel.open({ tabId: tab.id });
+    try { await ext.action?.setBadgeText?.({ text: "" }); } catch {}
+    return { mode: "sidePanel" };
+  }
+  if (ext.windows?.create) {
+    await ext.windows.create({ url: `${ext.runtime.getURL("sidepanel.html")}?tabId=${encodeURIComponent(tab.id)}`, type: "popup", width: 430, height: 760 });
+    return { mode: "window" };
+  }
+  if (ext.action?.openPopup) {
+    await ext.action.openPopup();
+    return { mode: "popup" };
+  }
+  throw new Error("No composer surface is available in this browser.");
 }
 
 // ------------------------------------------------------------------- router
@@ -416,6 +848,8 @@ async function statusNow() {
     clientId: CLIENT.id,
     deviceId: identity.deviceId.slice(0, 12),
     gatewayUrl: cfg.gatewayUrl,
+    controlUiUrl: cfg.controlUiUrl || "",
+    agentId: cfg.agentId || "main",
     scopes: stored?.scopes?.length ? stored.scopes : cfg.scopes,
     bootstrapTokenPresent: Boolean(cfg.token),
     origin: ext.runtime.getURL("").replace(/\/$/, ""),
@@ -510,10 +944,12 @@ async function handleMessage(msg) {
     if (msg?.type === "forget") {
       const identity = await loadIdentity();
       await tokenStore.clear({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" });
+      await clearRegistry();
       live = null;
       return { ok: true };
     }
     if (msg?.type === "reset") {
+      await clearRegistry();
       live = null;
       identityPromise = null;
       await ext.storage.local.clear();
@@ -523,16 +959,67 @@ async function handleMessage(msg) {
       });
       return { ok: true };
     }
-    if (msg?.type === "page:info") {
+    if (msg?.type === "page:inspect" || msg?.type === "page:info") {
       const tabs = await ext.tabs.query({ active: true, currentWindow: true });
       const tab = msg.tabId ? await ext.tabs.get(msg.tabId) : tabs[0];
-      if (!tab) return { ok: false, error: "no active tab" };
-      const page = await readTab(tab, false);
-      return { ok: true, selectionLength: page.selection.length, pageTextLength: page.content.length };
+      if (!tab) return { ok: false, error: "No active tab" };
+      const page = await readTab(tab);
+      if (msg.type === "page:info") {
+        return { ok: true, selectionLength: page.selection.length, pageTextLength: page.content.length };
+      }
+      return {
+        ok: true,
+        tabId: tab.id,
+        url: page.url,
+        title: page.title,
+        selection: page.selection,
+        pageTextLength: page.content.length,
+      };
     }
+    if (msg?.type === "selection:get") {
+      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+      const tab = msg.tabId ? await ext.tabs.get(msg.tabId) : tabs[0];
+      if (!tab) return { ok: false, error: "No active tab" };
+      return { ok: true, selection: await readSelection(tab) };
+    }
+    if (msg?.type === "page:text") {
+      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+      const tab = msg.tabId ? await ext.tabs.get(msg.tabId) : tabs[0];
+      if (!tab) return { ok: false, error: "No active tab" };
+      const page = await readTab(tab);
+      return { ok: true, text: page.content, length: page.content.length };
+    }
+    if (msg?.type === "screenshot") {
+      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+      const tab = msg.tabId ? await ext.tabs.get(msg.tabId) : tabs[0];
+      if (!tab) return { ok: false, error: "No active tab" };
+      return { ok: true, ...(await captureScreenshot(tab)) };
+    }
+    if (msg?.type === "context:consume") {
+      return { ok: true, context: await consumePendingContext(msg.tabId) };
+    }
+    if (msg?.type === "agents:list") return await listAgents();
+    if (msg?.type === "sessions:list") return await listSessions(msg);
     if (msg?.type === "site:get") return { ok: true, ...(await getSitePref(String(msg.host || ""))) };
     if (msg?.type === "site:set") return { ok: true, ...(await setSitePref(String(msg.host || ""), msg.includePageText)) };
-    if (msg?.type === "send") return { ok: true, ...(await send(msg)) };
+    if (msg?.type === "session:subscribe") {
+      if (!msg.sessionKey) return { ok: false, error: "Choose a thread to subscribe." };
+      const cfg = await getConfig();
+      const agentId = String(msg.agentId || cfg.agentId || "").trim();
+      const { client } = await ensureConnected();
+      const subscribed = await subscribeSession(client, msg.sessionKey, agentId);
+      return { ok: true, subscribed, sessionKey: msg.sessionKey };
+    }
+    if (msg?.type === "session:unsubscribe") {
+      await unsubscribeSession(msg.sessionKey);
+      return { ok: true };
+    }
+    if (msg?.type === "session:history") return await sessionHistory(msg);
+    if (msg?.type === "session:pending") return await sessionPending(msg);
+    if (msg?.type === "session:abort") return await sessionAbort(msg);
+    if (msg?.type === "session:steerNow") return await sessionSteerNow(msg);
+    if (msg?.type === "models:list") return await listModels(msg);
+    if (msg?.type === "send") return await send(msg);
     return { ok: false, error: `unknown message ${msg?.type}` };
   } catch (err) {
     const info = pairError(err);
@@ -552,35 +1039,106 @@ if (IS_FIREFOX) {
   });
 }
 
-// context menu: send current page / selection with no prompt
+// Context menu opens a composer. It never sends a page or selection immediately.
 ext.runtime.onInstalled?.addListener(() => {
   ext.contextMenus.removeAll(() => {
-    ext.contextMenus.create({ id: "send", title: "Send to OpenClaw", contexts: ["page", "selection", "link"] });
+    ext.contextMenus.create({ id: "compose", title: "Send to OpenClaw…", contexts: ["page", "selection", "link"] });
     ext.contextMenus.create({
-      id: "send-page-text",
-      title: "Send page text to OpenClaw",
+      id: "compose-page",
+      title: "Send page text to OpenClaw…",
       contexts: ["page"],
     });
   });
 });
 
-ext.contextMenus?.onClicked.addListener(async (info, tab) => {
-  try {
-    await send({
-      prompt: "",
-      includePageText: info.menuItemId === "send-page-text",
-      tabId: tab?.id,
-    });
-  } catch {
-    /* surfaced in popup on next open */
-  }
+ext.contextMenus?.onClicked.addListener((info, tab) => {
+  if (!tab?.id) return;
+  // Start the side-panel open before any await so Chrome keeps the user gesture.
+  const opening = openComposer(tab);
+  opening.catch(reportComposerError);
+  const context = {
+    selectionText: String(info.selectionText || ""),
+    includePageText: info.menuItemId === "compose-page",
+    url: tab.url || "",
+    title: tab.title || "",
+  };
+  savePendingContext(tab.id, context)
+    .then(() => notifyContextUpdated(tab.id, context))
+    .catch(reportComposerError);
+});
+
+ext.action?.onClicked?.addListener((tab) => {
+  if (!tab) return;
+  openComposer(tab).catch(reportComposerError);
 });
 
 ext.commands?.onCommand.addListener(async (cmd) => {
   if (cmd !== "send-selection") return;
   try {
-    await ext.action.openPopup?.();
-  } catch {
-    /* Firefox older builds */
+    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+    if (tabs[0]) await openComposer(tabs[0]);
+  } catch (err) {
+    lastError = String(err?.message || err);
   }
 });
+
+// ------------------------------------------------------ build watch
+
+const BUILD_WATCH_ALARM = "s2oc-build-watch";
+
+async function readBuildInfo() {
+  try {
+    const res = await fetch(`${ext.runtime.getURL("build-info.json")}?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function loopbackOrigin(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) ? u.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+async function reportLoadedBuild(buildId) {
+  try {
+    const cfg = await getConfig();
+    const origin = loopbackOrigin(cfg.gatewayUrl || "");
+    if (!origin) return;
+    const version = ext.runtime.getManifest().version;
+    await fetch(`${origin}/__s2oc/report?version=${encodeURIComponent(version)}&buildId=${encodeURIComponent(buildId || "")}`, { cache: "no-store" });
+  } catch {}
+}
+
+async function watchBuildStamp() {
+  const info = await readBuildInfo();
+  const diskId = typeof info?.buildId === "string" ? info.buildId : "";
+  const stored = (await ext.storage.local.get("s2ocBuild")).s2ocBuild;
+  if (!stored) {
+    // First start: record this build.
+    await ext.storage.local.set({ s2ocBuild: { buildId: diskId, version: info?.version || "" } });
+  } else if (diskId && diskId !== stored.buildId) {
+    // Record the new stamp before reload so the next start does not reload again.
+    await ext.storage.local.set({ s2ocBuild: { buildId: diskId, version: info?.version || "" } });
+    ext.runtime.reload();
+    return;
+  }
+  // Report every worker start. A self-reload starts a new worker, so the local
+  // relay sees the build that is actually loaded.
+  if (info) await reportLoadedBuild(diskId);
+  if (!ext.alarms || !info) return;
+  try {
+    const existing = await ext.alarms.get(BUILD_WATCH_ALARM);
+    if (!existing) await ext.alarms.create(BUILD_WATCH_ALARM, { periodInMinutes: IS_FIREFOX ? 1 : 0.5 });
+  } catch {}
+}
+
+ext.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm?.name === BUILD_WATCH_ALARM) watchBuildStamp().catch(() => {});
+});
+watchBuildStamp().catch(() => {});

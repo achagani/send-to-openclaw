@@ -60,6 +60,8 @@ async function renderStatus() {
 async function loadConfig() {
   const { config } = await ext.runtime.sendMessage({ type: "config:get" });
   $("gatewayUrl").value = config.gatewayUrl || "";
+  $("controlUiUrl").value = config.controlUiUrl || "";
+  $("browserBindingProfile").value = config.browserBindingProfile || "contabo-headed";
   $("agentId").value = config.agentId || "main";
   $("scopes").value = (config.scopes || []).join(", ");
   $("token").value = config.token || "";
@@ -139,6 +141,8 @@ $("connect").addEventListener("click", async () => {
 
   const patch = {
     gatewayUrl: url,
+    controlUiUrl: cleanUrl($("controlUiUrl").value),
+    browserBindingProfile: $("browserBindingProfile").value.trim() || "contabo-headed",
     agentId: $("agentId").value.trim() || "main",
     token: $("token").value.trim(),
     scopes: $("scopes")
@@ -206,6 +210,12 @@ $("copyOrigin").addEventListener("click", async () => {
     say("advStatus", "Copy it manually.", "err");
   }
 });
+
+$("reloadExtension").addEventListener("click", () => {
+  ext.runtime.reload();
+});
+
+$("versionLine").textContent = "Version " + (ext.runtime.getManifest().version || "unknown");
 
 $("refresh").addEventListener("click", async () => {
   await renderStatus();

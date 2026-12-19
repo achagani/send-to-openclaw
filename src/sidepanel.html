@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Send to OpenClaw</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"><img src="icons/mark-subject.png" alt="" /></span>
+        <strong>Send to OpenClaw</strong>
+      </div>
+      <span id="connectionState" class="connection-pill" role="status">Checking connection…</span>
+      <div class="topbar-actions">
+        <button id="newConversation" type="button" class="icon-button" title="New conversation" aria-label="Start a new conversation">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill-rule="evenodd" d="M4 4h16v16H4V4Zm2 2v12h12V6H6Z" />
+            <path d="M11 8h2v3h3v2h-3v3h-2v-3H8v-2h3V8Z" />
+          </svg>
+        </button>
+        <button id="openSettings" type="button" class="icon-button" title="Settings" aria-label="Open extension settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Zm7.4-2.6.1-1.9-2.1-.5a5.6 5.6 0 0 0-.6-1.5l1.1-1.8-1.4-1.4-1.8 1.1a5.6 5.6 0 0 0-1.5-.6L12.7 4h-2l-.5 2.1a5.6 5.6 0 0 0-1.5.6L6.9 5.6 5.5 7l1.1 1.8a5.6 5.6 0 0 0-.6 1.5l-2.1.5v2l2.1.5c.1.5.3 1 .6 1.5l-1.1 1.8 1.4 1.4 1.8-1.1c.5.3 1 .5 1.5.6l.5 2.1h2l.5-2.1c.5-.1 1-.3 1.5-.6l1.8 1.1 1.4-1.4-1.1-1.8c.3-.5.5-1 .6-1.5l2.1-.5Z" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <section id="pairBanner" class="banner" hidden role="alert">
+      <div>
+        <strong>Connect OpenClaw first</strong>
+        <p id="pairMessage">Finish Gateway setup and pairing before sending a page or selection.</p>
+      </div>
+      <div class="banner-actions">
+        <button id="openSetup" type="button" class="secondary-button">Open setup</button>
+        <button id="retryConnect" type="button" class="text-button">Recheck</button>
+      </div>
+    </section>
+
+    <main class="shell">
+      <div class="thread-wrap">
+        <div id="threadScroll" class="thread-scroll">
+          <section id="welcome" class="welcome">
+            <span class="welcome-mark" aria-hidden="true"><img src="icons/mark-subject.png" alt="" /></span>
+            <h1 id="welcomeHeading">Ask about this page</h1>
+            <p class="welcome-copy">Select text or use the page. Write a prompt below and send it to an agent.</p>
+            <div class="quick-actions" role="group" aria-label="Prompt suggestions">
+              <button type="button" class="quick-chip" data-prompt="Summarize this clearly.">Summarize</button>
+              <button type="button" class="quick-chip" data-prompt="Explain this in simple terms.">Explain</button>
+              <button type="button" class="quick-chip" data-prompt="Extract the key points and action items.">Key points</button>
+              <button type="button" class="quick-chip" data-prompt="Find any decisions, risks, or follow-up actions.">Actions</button>
+            </div>
+          </section>
+
+          <section id="responseCard" class="response-card" hidden aria-labelledby="responseHeading" aria-live="polite">
+            <div class="thread-head">
+              <h2 id="responseHeading" class="sr-only">Conversation</h2>
+              <span id="responseStatus" class="conversation-status">Waiting…</span>
+            </div>
+            <div id="conversationList" class="conversation-list" role="log"></div>
+            <div id="responseText" class="response-text muted">No messages yet. Send a prompt to start this conversation.</div>
+          </section>
+        </div>
+        <button id="jumpLatest" type="button" class="jump-latest" hidden>Jump to latest ↓</button>
+      </div>
+
+      <section id="resultCard" class="result-card" hidden role="status" aria-live="polite">
+        <div class="result-head">
+          <span id="resultIcon" class="result-icon" aria-hidden="true">✓</span>
+          <div class="result-copy">
+            <strong id="resultTitle"></strong>
+            <p id="resultDetail"></p>
+          </div>
+        </div>
+        <div class="result-actions">
+          <a id="openThread" class="primary-link" target="_blank" rel="noopener noreferrer" hidden>Open thread ↗</a>
+          <button id="resultSecondary" type="button" class="text-button" hidden></button>
+        </div>
+      </section>
+
+      <footer class="composer">
+        <section class="context-card" aria-labelledby="contextHeading">
+          <h2 id="contextHeading" class="sr-only">Context</h2>
+          <div class="context-head">
+            <span class="page-avatar" aria-hidden="true">P</span>
+            <div class="page-copy">
+              <strong id="pageTitle">Current page</strong>
+              <span id="pageUrl" class="muted ellipsis"></span>
+            </div>
+            <button id="refreshContext" type="button" class="icon-button small" title="Refresh selection and page context" aria-label="Refresh selection and page context">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z" /></svg>
+            </button>
+          </div>
+
+          <div id="selectionPreviewWrap" class="selection-preview" hidden>
+            <span id="selectionPreviewLabel" class="preview-label">Selection</span>
+            <blockquote id="selectionPreview"></blockquote>
+          </div>
+
+          <div id="screenshotPreviewWrap" class="screenshot-preview" hidden>
+            <img id="screenshotPreview" alt="Preview of the current page screenshot" />
+            <span id="screenshotMeta" class="muted"></span>
+          </div>
+
+          <div class="context-options">
+            <label class="check-chip" id="selectionOption">
+              <input id="includeSelection" type="checkbox" checked />
+              <span>Selection <small id="selectionCount"></small></span>
+            </label>
+            <label class="check-chip" id="pageTextOption">
+              <input id="includePageText" type="checkbox" />
+              <span>Page text <small id="pageTextCount"></small></span>
+            </label>
+            <label class="check-chip" id="screenshotOption">
+              <input id="includeScreenshot" type="checkbox" />
+              <span>Screenshot</span>
+            </label>
+          </div>
+          <div class="context-foot">
+            <span id="contextSummary" class="context-summary muted">Reading page…</span>
+          </div>
+          <p id="includedSummary" class="included-summary">Will send: prompt · URL and page title.</p>
+          <p id="contextError" class="inline-error" role="alert" hidden></p>
+        </section>
+
+        <section id="optionsPanel" class="options-panel" hidden aria-label="Session settings">
+          <div class="options-grid">
+            <div class="field">
+              <label for="agentSelect">Agent</label>
+              <select id="agentSelect" disabled>
+                <option value="">Loading agents…</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="modelSelect">Model</label>
+              <select id="modelSelect">
+                <option value="">Agent default</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="effortSelect">Effort</label>
+              <select id="effortSelect">
+                <option value="">Agent default</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="permissionSelect">Permission</label>
+              <select id="permissionSelect">
+                <option value="">Agent default</option>
+              </select>
+            </div>
+          </div>
+          <p id="permissionHint" class="selector-hint muted"></p>
+          <p id="selectorError" class="inline-error" role="alert" hidden></p>
+          <fieldset class="destination-group">
+            <legend>Destination</legend>
+            <label class="radio-option">
+              <input type="radio" name="destination" value="new" checked />
+              <span>
+                <strong>New thread</strong>
+                <small>Starts a fresh conversation under the selected agent.</small>
+              </span>
+            </label>
+            <label class="radio-option">
+              <input id="existingDestination" type="radio" name="destination" value="existing" disabled />
+              <span>
+                <strong>Continue an existing thread</strong>
+                <small id="existingHint">Loading recent threads…</small>
+              </span>
+            </label>
+          </fieldset>
+          <div id="threadRow" class="field" hidden>
+            <label for="threadSelect">Thread</label>
+            <select id="threadSelect"></select>
+          </div>
+          <p id="threadError" class="inline-error" role="alert" hidden></p>
+          <p id="routingError" class="inline-error"></p>
+        </section>
+
+        <section id="queuePanel" class="queue-panel" hidden aria-labelledby="queueCount">
+          <div class="queue-head">
+            <span id="queueCount" class="queue-count">Queued</span>
+          </div>
+          <ul id="queueList" class="queue-list" aria-label="Waiting messages"></ul>
+          <p id="queueHint" class="queue-hint">Queued messages run after the current turn. Send now moves one into the current run.</p>
+        </section>
+
+        <div class="compose-box">
+          <label class="sr-only" for="prompt">Prompt</label>
+          <textarea id="prompt" rows="1" maxlength="12000" autofocus placeholder="Ask about this selection or page…"></textarea>
+          <div class="compose-toolbar">
+            <button id="optionsToggle" type="button" class="toolbar-chip" aria-expanded="false" aria-controls="optionsPanel">
+              <span id="optionsToggleLabel">OpenClaw</span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.4 5.6 9l1.4-1.4 5 5 5-5L18.4 9 12 15.4Z" /></svg>
+            </button>
+            <span class="toolbar-spacer"></span>
+            <div id="queueModeField" class="queue-mode-field" hidden>
+              <label class="sr-only" for="queueModeSelect">Action while running</label>
+              <select id="queueModeSelect" title="What to do when you send during an active run">
+                <option value="followup" selected>Queue</option>
+                <option value="steer">Steer</option>
+                <option value="interrupt">Interrupt</option>
+              </select>
+            </div>
+            <button id="stopButton" type="button" class="stop-button" hidden title="Stop the current run" aria-label="Stop the current run">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+            </button>
+            <button id="sendButton" type="button" class="send-button" disabled title="Send">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6l.01 6.53L15 12 3.41 13.87 3.4 20.4Z" /></svg>
+              <span id="sendButtonLabel" class="sr-only">Send prompt</span>
+            </button>
+          </div>
+        </div>
+        <span id="sendHint" class="send-hint muted"></span>
+      </footer>
+    </main>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

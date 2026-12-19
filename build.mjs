@@ -27,7 +27,18 @@ for (const t of targets) {
     logLevel: "warning",
   });
 
-  for (const f of ["popup.html", "popup.css", "popup.js", "options.html", "options.js"]) {
+  await build({
+    entryPoints: ["src/sidepanel.js"],
+    outfile: `${dir}/sidepanel.js`,
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: t.target,
+    legalComments: "none",
+    logLevel: "warning",
+  });
+
+  for (const f of ["popup.html", "popup.css", "popup.js", "sidepanel.html", "sidepanel.css", "options.html", "options.js"]) {
     await cp(`src/${f}`, `${dir}/${f}`);
   }
 
@@ -35,6 +46,11 @@ for (const t of targets) {
   // single source of truth for the version: package.json
   manifest.version = pkg.version;
   await writeFile(`${dir}/manifest.json`, JSON.stringify(manifest, null, 2) + "\n");
+  // Build stamp read by the extension background; a newer version reloads itself.
+  await writeFile(
+    `${dir}/build-info.json`,
+    JSON.stringify({ version: pkg.version, buildId: Date.now().toString(36), builtAt: new Date().toISOString() }, null, 2) + "\n",
+  );
 
   await mkdir(`${dir}/icons`, { recursive: true });
   for (const f of ["icon16.png", "icon32.png", "icon48.png", "icon128.png", "mark-bg.png", "mark-subject.png"]) {

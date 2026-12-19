@@ -17,38 +17,37 @@
   -->
 </p>
 
-A browser extension (Firefox + Chrome) that takes the page you are on — or just the
-text you selected — adds your prompt, and opens a **new OpenClaw chat** that starts
-working on it.
+A browser extension (Firefox + Chrome) that turns the page you are on — or just the
+selected text — into a reviewable OpenClaw request. Right-click opens a composer;
+nothing is sent until you choose a prompt, an agent, and a destination thread.
 
-No relay process, no local server: the extension talks to your gateway directly over
-WebSocket, authenticated with a **device token** limited in scope.
+The extension authenticates as a scoped **device** and can use either a direct
+Gateway WebSocket or a loopback relay with certificate pinning when the local browser
+does not trust the Gateway certificate.
 
 ## How it works
 
-1. First pairing: paste your gateway token once.
-2. The extension generates an **Ed25519** keypair (private key non-extractable, kept
-   in IndexedDB), presents itself as a device, and receives a **device token**.
-3. The gateway token is then deleted from storage; only the device token remains.
-4. Every send calls `sessions.create { agentId, key: browser-<timestamp>, message }`.
+1. Right-click a page or selection and choose **Send to OpenClaw…**. The browser opens
+   the side-panel composer; the context menu never sends immediately.
+2. Review the page title, URL, selected text, and optional **Page text** or
+   **Screenshot** attachments. The preview shows character counts before sending.
+3. Write a prompt or pick a suggestion. Choose an agent and either **New thread** or
+   **Continue an existing thread** under that agent.
+4. New sends call `sessions.create { agentId, key, message, attachments, idempotencyKey }`.
+   Existing-thread sends call `chat.send` with the selected session key and
+   `queueMode: "followup"`.
+5. The result card reports the selected agent, whether a new thread was created,
+   attachment count, and an **Open thread** link using the current Control UI route
+   (`/chat?session=…&agent=…`). Errors stay visible in the panel and the draft is kept.
 
-The message sent to OpenClaw:
+Context is sent both as readable message context and as attachments:
 
-```
-<your prompt>
+- selected text — inline preview plus a `selection-<host>.txt` attachment;
+- readable page text — excerpt plus a `page-<host>.txt` attachment;
+- optional visible-tab screenshot — `screenshot-<host>.png` image attachment.
 
----
-From: <page title>
-<url>
-
-Selected text:      (or "Page text:")
-<content>
-```
-
-Default payload: prompt, page URL and title, plus **the selected text if there is
-one** (max 60,000 characters). The page's readable text (`article` → `main` → `body`,
-max 20,000 characters) is **opt-in**: a checkbox in the popup, remembered per site, or
-the "Send page text to OpenClaw" context-menu item.
+Selections are capped at 60,000 characters and page text at 100,000 characters. Long
+content is truncated inline with an explicit notice; the full content remains attached.
 
 ## Build
 
@@ -97,39 +96,48 @@ a canonical `chrome-extension://` origin.
 
 ## Settings
 
-- **Gateway** — the URL you use for the Control UI (`https://…`). If you omit the
-  scheme, the extension probes both `https` and `http` and keeps the one that answers.
-- **Agent** — defaults to `main`.
-- **Gateway token** — used only for the first pairing, then removed automatically.
-- **Scopes** — defaults to `operator.write`.
+- **Gateway URL** — the WebSocket/HTTP address used to send messages. If you omit the
+  scheme, the extension probes `https` and `http` and keeps the one that answers.
+- **Control UI URL** — optional address where you normally view OpenClaw threads. It is
+  used only for **Open thread** links; leave blank to use the Gateway URL.
+- **Agent** — default agent id for new requests.
+- **Gateway token** — used only for initial pairing, then removed automatically.
+- **Scopes** — defaults to `operator.read, operator.write` so the composer can list
+  agents and recent threads and create or send chats.
 
 ## Usage
 
-- Toolbar icon → prompt → Send.
-- Right-click on a page or a selection → "Send to OpenClaw".
-- `Alt+Shift+S` opens the popup.
+- Right-click a page or selection → **Send to OpenClaw…** opens the side-panel composer.
+- Toolbar icon or `Alt+Shift+S` opens the same composer.
+- Review the context chips, write a prompt, pick the agent and thread destination, then
+  click **Send**.
+- After success, use **Open thread ↗** or **Ask another**.
 
 ## Development checks
 
 ```bash
+npm test                     # payload unit tests + static UX/accessibility checks
+npm run qa:ui                # isolated headless Chrome render/interaction test
 node test/bundle.mjs wrong   # a bad token must be rejected, not reported as connected
 node test/bundle.mjs right   # pairing, status, and a real sessions.create call
 node test/steady.mjs         # device-token reconnect without the gateway token
 ```
 
-These run the built background bundle against a local gateway (`ws://127.0.0.1:18789`
-by default) with browser shims, so they exercise the code that ships.
+The first two commands run without a Gateway. The bundle/steady checks run the built
+background bundle against a local gateway (`ws://127.0.0.1:18789` by default) with
+browser shims so they exercise the shipped code.
 
 ## Project layout
 
 ```
-src/background.js        pairing, WebSocket client, page extraction, send
-src/popup.*              toolbar popup
-src/options.*            setup page
+src/background.js        pairing, Gateway client, context capture, routing, send
+src/shared.js            pure message/attachment/link helpers
+src/sidepanel.*          composer UI and controller
+src/options.*            pairing and deployment settings
 src/manifest.*.json      per-browser manifests
 src/icons/               generated icon set
-build.mjs                esbuild bundle + manifest + asset copy
-test/                    Node harnesses against a real gateway
+build.mjs                esbuild bundles + manifest + asset copy
+test/                    unit, UX quality, isolated render and Gateway harnesses
 ```
 
 ## Packaging
