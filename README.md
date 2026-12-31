@@ -127,6 +127,10 @@ The extension uses the `debugger` permission only to read Chrome's target ids
 
 ## Development checks
 
+See [AGENTS.md](AGENTS.md) for the live-Chrome rules: one persistent CDP
+connection through `scripts/cdp-broker.mjs`, one tab per job, no repeated
+reloads or permission prompts.
+
 ```bash
 npm test                     # payload unit tests + static UX/accessibility checks
 npm run qa:ui                # isolated headless Chrome render/interaction test
