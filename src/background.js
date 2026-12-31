@@ -898,6 +898,48 @@ async function statusNow() {
   };
 }
 
+async function requestScopeUpgrade(input = {}) {
+  try {
+    const cfg = await getConfig();
+    const requested = (Array.isArray(input.scopes) && input.scopes.length ? input.scopes : (Array.isArray(cfg.scopes) ? cfg.scopes : []))
+      .map((scope) => String(scope).trim())
+      .filter(Boolean);
+    if (!requested.length) return { ok: false, error: "No scopes to request." };
+    const { client } = await ensureConnected();
+    const result = await client.request("device.scopes.requestUpgrade", { scopes: requested });
+    const requestId = String(result?.requestId || "");
+    if (!requestId) return { ok: false, error: "The gateway did not return a scope upgrade request id." };
+    return { ok: true, requestId, scopes: requested };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, requestId: info.requestId };
+  }
+}
+
+async function waitScopeUpgrade(input = {}) {
+  try {
+    const requestId = String(input.requestId || "").trim();
+    if (!requestId) return { ok: false, error: "A scope upgrade request id is required." };
+    const { client } = await ensureConnected();
+    const result = await client.request("device.scopes.waitUpgrade", { requestId });
+    const scopes = Array.isArray(result?.scopes) ? result.scopes.map(String) : [];
+    if (String(result?.status || "") === "approved" && scopes.length) {
+      const identity = await loadIdentity();
+      const stored = await tokenStore.load({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" });
+      if (stored?.token) {
+        await tokenStore.store({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator", token: stored.token, scopes });
+      }
+      await setConfig({ scopes });
+      try { live?.client?.stop(); } catch { /* ignore */ }
+      live = null;
+    }
+    return { ok: true, status: String(result?.status || ""), scopes, requestId };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code };
+  }
+}
+
 async function pairNow() {
   try {
     await ensureConnected();
@@ -981,6 +1023,8 @@ async function handleMessage(msg) {
     if (msg?.type === "status") return await statusNow();
     if (msg?.type === "config:set") return { ok: true, config: await setConfig(msg.patch || {}) };
     if (msg?.type === "pair") return await pairNow();
+    if (msg?.type === "scopes:requestUpgrade") return await requestScopeUpgrade(msg);
+    if (msg?.type === "scopes:waitUpgrade") return await waitScopeUpgrade(msg);
     if (msg?.type === "gateway:test") return await probeGateway(String(msg.gatewayUrl || ""));
     if (msg?.type === "forget") {
       const identity = await loadIdentity();

@@ -243,6 +243,54 @@ $("deviceName").addEventListener("change", saveAdvanced);
 $("browserBindingNode").addEventListener("change", saveAdvanced);
 $("browserBindingProfile").addEventListener("change", saveAdvanced);
 
+const SCOPE_UPGRADE_KEY = "s2ocScopeUpgrade";
+
+function showScopeUpgradePending(requestId) {
+  $("scopeUpgradeCheck").classList.remove("hidden");
+  say("scopeUpgradeStatus", `Pending approval. Run on the Gateway host: openclaw devices approve ${requestId}`, "ok");
+}
+
+async function loadScopeUpgradeState() {
+  const stored = await ext.storage.local.get(SCOPE_UPGRADE_KEY);
+  const requestId = stored?.[SCOPE_UPGRADE_KEY];
+  if (requestId) showScopeUpgradePending(requestId);
+}
+
+$("scopeUpgrade").addEventListener("click", async () => {
+  const scopes = $("scopes")
+    .value.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  say("scopeUpgradeStatus", "Requesting…");
+  const res = await ext.runtime.sendMessage({ type: "scopes:requestUpgrade", scopes });
+  if (!res?.ok) {
+    say("scopeUpgradeStatus", res?.error || "Could not request a scope upgrade.", "err");
+    return;
+  }
+  await ext.storage.local.set({ [SCOPE_UPGRADE_KEY]: res.requestId });
+  showScopeUpgradePending(res.requestId);
+});
+
+$("scopeUpgradeCheck").addEventListener("click", async () => {
+  const stored = await ext.storage.local.get(SCOPE_UPGRADE_KEY);
+  const requestId = stored?.[SCOPE_UPGRADE_KEY];
+  if (!requestId) return;
+  say("scopeUpgradeStatus", "Checking approval…");
+  const res = await ext.runtime.sendMessage({ type: "scopes:waitUpgrade", requestId });
+  if (!res?.ok) {
+    say("scopeUpgradeStatus", res?.error || "Could not check the upgrade.", "err");
+    return;
+  }
+  if (res.status === "approved") {
+    await ext.storage.local.remove(SCOPE_UPGRADE_KEY);
+    $("scopeUpgradeCheck").classList.add("hidden");
+    say("scopeUpgradeStatus", `Approved: ${(res.scopes || []).join(", ")}`, "ok");
+    await renderStatus();
+  } else {
+    say("scopeUpgradeStatus", `Status: ${res.status || "pending"}`, "err");
+  }
+});
+
 async function saveAdvanced() {
   const patch = {
     deviceName: $("deviceName").value.trim(),
@@ -266,3 +314,4 @@ if (REPO_URL) {
 
 renderStep3();
 loadConfig();
+loadScopeUpgradeState();

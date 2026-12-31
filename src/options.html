@@ -176,6 +176,11 @@
         <label for="scopes">Scopes</label>
         <input id="scopes" type="text" placeholder="operator.read, operator.write" autocomplete="off" spellcheck="false" />
         <div class="hint">Comma separated. <code>operator.write</code> is the minimum that can create a chat with a device token. Add <code>operator.admin</code> to let the agent drive the bound browser tab.</div>
+        <div class="row" style="margin-top:10px">
+          <button id="scopeUpgrade">Request scope upgrade</button>
+          <button id="scopeUpgradeCheck" class="hidden">Check approval</button>
+        </div>
+        <div id="scopeUpgradeStatus" class="status"></div>
         <div id="advStatus" class="status"></div>
         <hr style="border:0;border-top:1px solid var(--line);margin:18px 0" />
         <label>Reset</label>
