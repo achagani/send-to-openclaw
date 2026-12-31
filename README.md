@@ -130,7 +130,8 @@ The extension uses the `debugger` permission only to read Chrome's target ids
 
 ## Development checks
 
-See [AGENTS.md](AGENTS.md) for the live-Chrome rules: one persistent CDP
+Run `npm run qa:design` for light/dark screenshots, overflow geometry and
+measured contrast. See [AGENTS.md](AGENTS.md) for the live-Chrome rules: one persistent CDP
 connection through `scripts/cdp-broker.mjs`, one tab per job, no repeated
 reloads or permission prompts.
 
