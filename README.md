@@ -112,6 +112,7 @@ a canonical `chrome-extension://` origin.
 - **Scopes** — defaults to `operator.read, operator.write` so the composer can list
   agents and recent threads and create or send chats. Add `operator.admin` when the
   agent should drive the bound browser tab: the browser tool proxy needs that scope.
+  Approved upgrades save the rotated device token automatically.
 
 The extension uses the `debugger` permission only to read Chrome's target ids
 (`chrome.debugger.getTargets()`) for the tab binding. It never attaches a debugger.

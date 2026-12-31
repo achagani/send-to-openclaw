@@ -8,6 +8,7 @@ import {
   GatewayProtocolRequestError,
 } from "@openclaw/gateway-client/browser";
 import { PROTOCOL_VERSION } from "@openclaw/gateway-protocol/version";
+import { ScopeUpgradeService } from "./scope-upgrade.js";
 import { LIMITS, buildSendRequest, browserToolBinding, detectClientEnvironment, resolveDeviceIdentity, summarizeAgents, summarizeSessions, threadUrl, imageAttachment, messageText, normalizeHistory, summarizeModels, validateSelectors, normalizePendingInputs } from "./shared.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -151,6 +152,11 @@ const tokenStore = {
 };
 
 const auth = new GatewayBrowserDeviceAuthLifecycle({ loadIdentity, tokenStore });
+const scopeUpgrades = new ScopeUpgradeService({
+  tokenStore,
+  reconnect: () => { try { live?.client?.stop(); } catch { /* ignore */ } live = null; },
+  onApproved: async (scopes) => { await setConfig({ scopes }); },
+});
 
 // ----------------------------------------------------------------- connection
 
@@ -906,10 +912,13 @@ async function requestScopeUpgrade(input = {}) {
       .filter(Boolean);
     if (!requested.length) return { ok: false, error: "No scopes to request." };
     const { client } = await ensureConnected();
-    const result = await client.request("device.scopes.requestUpgrade", { scopes: requested });
-    const requestId = String(result?.requestId || "");
-    if (!requestId) return { ok: false, error: "The gateway did not return a scope upgrade request id." };
-    return { ok: true, requestId, scopes: requested };
+    const identity = await loadIdentity();
+    const result = await scopeUpgrades.request({
+      client,
+      binding: { clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" },
+      scopes: requested,
+    });
+    return { ok: true, requestId: result.requestId, scopes: result.scopes };
   } catch (err) {
     const info = pairError(err);
     return { ok: false, error: info.message, code: info.code, requestId: info.requestId };
@@ -921,19 +930,13 @@ async function waitScopeUpgrade(input = {}) {
     const requestId = String(input.requestId || "").trim();
     if (!requestId) return { ok: false, error: "A scope upgrade request id is required." };
     const { client } = await ensureConnected();
-    const result = await client.request("device.scopes.waitUpgrade", { requestId });
-    const scopes = Array.isArray(result?.scopes) ? result.scopes.map(String) : [];
-    if (String(result?.status || "") === "approved" && scopes.length) {
-      const identity = await loadIdentity();
-      const stored = await tokenStore.load({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" });
-      if (stored?.token) {
-        await tokenStore.store({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator", token: stored.token, scopes });
-      }
-      await setConfig({ scopes });
-      try { live?.client?.stop(); } catch { /* ignore */ }
-      live = null;
-    }
-    return { ok: true, status: String(result?.status || ""), scopes, requestId };
+    const identity = await loadIdentity();
+    const result = await scopeUpgrades.wait({
+      client,
+      binding: { clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" },
+      requestId,
+    });
+    return { ok: true, status: String(result.status || ""), scopes: result.scopes, requestId };
   } catch (err) {
     const info = pairError(err);
     return { ok: false, error: info.message, code: info.code };
