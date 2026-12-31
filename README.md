@@ -100,17 +100,29 @@ a canonical `chrome-extension://` origin.
   scheme, the extension probes `https` and `http` and keeps the one that answers.
 - **Control UI URL** — optional address where you normally view OpenClaw threads. It is
   used only for **Open thread** links; leave blank to use the Gateway URL.
+- **Device name** — shown in the panel and sent in the message as the `Device:` line.
+  The extension also adds the detected OS and browser.
+- **OpenClaw node** — the node id or name that runs this browser (for example
+  `omarchy-workstation`). When set, the browser tool binding targets that node and the
+  message carries a `Browser control: node …` line.
+- **Browser profile** — the OpenClaw browser profile on that node that controls this
+  browser (for example `do-workstation`).
 - **Agent** — default agent id for new requests.
 - **Gateway token** — used only for initial pairing, then removed automatically.
 - **Scopes** — defaults to `operator.read, operator.write` so the composer can list
-  agents and recent threads and create or send chats.
+  agents and recent threads and create or send chats. Add `operator.admin` when the
+  agent should drive the bound browser tab: the browser tool proxy needs that scope.
+
+The extension uses the `debugger` permission only to read Chrome's target ids
+(`chrome.debugger.getTargets()`) for the tab binding. It never attaches a debugger.
 
 ## Usage
 
 - Right-click a page or selection → **Send to OpenClaw…** opens the side-panel composer.
 - Toolbar icon or `Alt+Shift+S` opens the same composer.
 - Review the context chips, write a prompt, pick the agent and thread destination, then
-  click **Send**.
+  click **Send**. The panel shows the device line, and the sent message carries the
+  `Device:` and `Browser control:` lines after the page URL.
 - After success, use **Open thread ↗** or **Ask another**.
 
 ## Development checks

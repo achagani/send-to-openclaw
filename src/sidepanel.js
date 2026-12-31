@@ -1,4 +1,4 @@
-import { hostOf, messageText, EFFORT_LEVELS, EFFORT_LABELS, PERMISSION_MODES, PERMISSION_LABELS, PERMISSION_HINTS, QUEUE_MODE_LABELS, normalizeQueueMode, validateSelectors } from "./shared.js";
+import { hostOf, messageText, EFFORT_LEVELS, EFFORT_LABELS, PERMISSION_MODES, PERMISSION_LABELS, PERMISSION_HINTS, QUEUE_MODE_LABELS, normalizeQueueMode, validateSelectors, deviceSummaryText, resolveDeviceIdentity } from "./shared.js";
 import { renderMarkdown } from "./markdown.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -12,6 +12,7 @@ const state = {
   threads: [],
   models: [],
   agentId: "",
+  device: null,
   tabId: null,
   url: "",
   title: "",
@@ -954,15 +955,24 @@ function updateSendState() {
   else hint.textContent = "Creates a new thread under the selected agent.";
 }
 
+function renderDevice() {
+  const el = $("deviceLine");
+  if (!el) return;
+  const summary = deviceSummaryText(state.device || {});
+  el.textContent = summary ? `Device: ${summary}` : "Device: not configured";
+}
+
 async function refreshStatus() {
   try {
     const status = await msg("status");
     const configResult = await msg("config:get");
     state.paired = Boolean(status?.paired);
     state.config = configResult?.config || {};
+    state.device = status?.device || resolveDeviceIdentity({ config: state.config, environment: status?.environment });
     state.scopes = Array.isArray(status?.scopes) ? status.scopes : (Array.isArray(state.config.scopes) ? state.config.scopes : []);
     state.agentId = state.config.agentId || status?.agentId || "";
     renderConnection(status || {});
+    renderDevice();
   } catch (err) {
     state.paired = false;
     state.scopes = [];
