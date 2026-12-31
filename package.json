@@ -1,6 +1,6 @@
 {
   "name": "send-to-openclaw",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "Send the current page or selection to OpenClaw and start a new chat with your prompt.",
   "main": "index.js",
   "scripts": {
@@ -11,7 +11,8 @@
     "steady": "node test/steady.mjs",
     "prepare": "husky",
     "test": "node --test test/unit.test.mjs && node test/ui-quality.mjs",
-    "qa:ui": "node build.mjs && node test/qa-ui.mjs"
+    "qa:ui": "node build.mjs && node test/qa-ui.mjs",
+    "qa:design": "node build.mjs && node test/design-shots.mjs"
   },
   "keywords": [
     "openclaw",
