@@ -1,5 +1,6 @@
 import { hostOf, messageText, EFFORT_LEVELS, EFFORT_LABELS, PERMISSION_MODES, PERMISSION_LABELS, PERMISSION_HINTS, QUEUE_MODE_LABELS, normalizeQueueMode, validateSelectors, deviceSummaryText, resolveDeviceIdentity } from "./shared.js";
 import { renderMarkdown } from "./markdown.js";
+import { DEFAULT_PANEL_ZOOM, normalizePanelZoom, stepPanelZoom, panelZoomCommand } from "./panel-zoom.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
@@ -52,6 +53,24 @@ const state = {
   pendingSendingTries: 0,
 };
 
+let panelZoom = DEFAULT_PANEL_ZOOM;
+function renderPanelZoom() {
+  document.documentElement.style.zoom = String(panelZoom / 100);
+  document.documentElement.style.setProperty("--panel-zoom", String(panelZoom / 100));
+  document.documentElement.dataset.panelZoom = String(panelZoom);
+  $("zoomReset").textContent = `${panelZoom}%`;
+  $("zoomReset").hidden = panelZoom === DEFAULT_PANEL_ZOOM;
+  $("zoomReset").setAttribute("aria-label", `Panel zoom ${panelZoom} percent. Reset to 100 percent.`);
+}
+function applyPanelZoom(value, { persist = true } = {}) {
+  panelZoom = normalizePanelZoom(value);
+  renderPanelZoom();
+  if (persist) ext.storage.local.set({ panelZoom }).catch(() => {});
+}
+async function initPanelZoom() {
+  const stored = await ext.storage.local.get("panelZoom");
+  applyPanelZoom(stored.panelZoom, { persist: false });
+}
 const msg = (type, data = {}) => ext.runtime.sendMessage({ type, ...data });
 const formatCount = (n) => {
   const value = Number(n) || 0;
@@ -1689,6 +1708,14 @@ function bindEvents() {
       applyContextUpdate(message.context).catch(() => {});
     }
   });
+  document.addEventListener("keydown", (event) => {
+    const command = panelZoomCommand(event);
+    if (!command) return;
+    event.preventDefault();
+    event.stopPropagation();
+    applyPanelZoom(command === "reset" ? DEFAULT_PANEL_ZOOM : stepPanelZoom(panelZoom, command));
+  });
+  $("zoomReset").addEventListener("click", () => applyPanelZoom(DEFAULT_PANEL_ZOOM));
   window.addEventListener("focus", () => { pollSelection(); });
   $("openSettings").addEventListener("click", () => ext.runtime.openOptionsPage());
   $("openSetup").addEventListener("click", () => ext.runtime.openOptionsPage());
@@ -1802,6 +1829,7 @@ function bindEvents() {
 }
 
 async function init() {
+  await initPanelZoom();
   bindEvents();
   await refreshStatus();
   renderSelectors();

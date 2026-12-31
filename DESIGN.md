@@ -28,3 +28,11 @@ extension's existing `#0b57d0` / `#a8c7fa` pair, kept as product identity.
 Verification: `npm test`, `npm run qa:ui`, and `node test/design-shots.mjs`
 (rendered screenshots at 320/400px in light and dark, options page shots,
 overflow geometry and measured contrast pairs).
+
+## Panel zoom (0.11.0)
+
+The side panel supports 80–200% zoom, persisted in extension storage. Ctrl/Cmd
+`+`, `-` and `0` work with main-keyboard and numpad equivalents. A non-default
+zoom shows a percentage reset badge. Height is compensated for CSS zoom; at
+175–200%, secondary regions get their own scroll areas so the prompt remains
+reachable without horizontal overflow.

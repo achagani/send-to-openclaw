@@ -10,6 +10,7 @@ import {
 } from '../src/shared.js';
 import { parseInline, parseMarkdown } from '../src/markdown.js';
 import { ScopeUpgradeService } from '../src/scope-upgrade.js';
+import { PANEL_ZOOM_LEVELS, normalizePanelZoom, stepPanelZoom, panelZoomCommand } from '../src/panel-zoom.js';
 
 const page = {
   url: 'https://example.com/article',
@@ -382,4 +383,27 @@ test('approved scope upgrade without rotated credentials is rejected', async () 
   const service = new ScopeUpgradeService({ tokenStore: { store: async () => { throw new Error('must not store'); } }, reconnect: () => {} });
   const client = { request: async () => ({ status: 'approved', requestId: 'upgrade-3', scopes: ['operator.read'] }) };
   await assert.rejects(service.wait({ client, binding: { clientId: 'client', deviceId: 'device-3', role: 'operator' }, requestId: 'upgrade-3' }), /did not return rotated credentials/);
+});
+
+test('panel zoom clamps, steps, and resets to supported levels', () => {
+  assert.equal(normalizePanelZoom(undefined), 100);
+  assert.equal(normalizePanelZoom(1000), 200);
+  assert.equal(normalizePanelZoom(1), 80);
+  assert.equal(stepPanelZoom(100, 'increase'), 110);
+  assert.equal(stepPanelZoom(100, 'decrease'), 90);
+  assert.equal(stepPanelZoom(200, 'increase'), 200);
+  assert.equal(stepPanelZoom(80, 'decrease'), 80);
+  assert.deepEqual(PANEL_ZOOM_LEVELS, [80, 90, 100, 110, 125, 150, 175, 200]);
+});
+
+test('panel zoom accepts Ctrl/Cmd plus, equals, minus and reset including numpad', () => {
+  assert.equal(panelZoomCommand({ ctrlKey:true, key:'=', code:'Equal' }), 'increase');
+  assert.equal(panelZoomCommand({ metaKey:true, key:'+', code:'Equal' }), 'increase');
+  assert.equal(panelZoomCommand({ ctrlKey:true, code:'NumpadAdd' }), 'increase');
+  assert.equal(panelZoomCommand({ ctrlKey:true, key:'-', code:'Minus' }), 'decrease');
+  assert.equal(panelZoomCommand({ ctrlKey:true, key:'_', code:'NumpadSubtract' }), 'decrease');
+  assert.equal(panelZoomCommand({ metaKey:true, key:'0', code:'Digit0' }), 'reset');
+  assert.equal(panelZoomCommand({ ctrlKey:true, code:'Numpad0' }), 'reset');
+  assert.equal(panelZoomCommand({ key:'+', code:'Equal' }), null);
+  assert.equal(panelZoomCommand({ ctrlKey:true, altKey:true, key:'+', code:'Equal' }), null);
 });

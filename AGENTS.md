@@ -79,7 +79,8 @@ check, or per script.
 - `npm test` (unit + UI quality) and `node build.mjs` run without Chrome.
 - `npm run qa:ui` runs an isolated headless behavior and render test.
 - `npm run qa:design` captures side-panel and options screenshots in light and
-  dark, checks overflow at 320/400px, and measures rendered text contrast.
+  dark, checks overflow at 320/400px plus 150% and 200% panel zoom, and
+  measures rendered text contrast.
 - For a live check, use the **same** extension page and **one** test tab
   through the CDP broker; reuse them between steps instead of creating new
   ones. Do not run a live send test without the operator's scope in mind: the
