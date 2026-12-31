@@ -1,6 +1,6 @@
 {
   "name": "send-to-openclaw",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Send the current page or selection to OpenClaw and start a new chat with your prompt.",
   "main": "index.js",
   "scripts": {

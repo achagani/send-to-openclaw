@@ -67,7 +67,10 @@ check, or per script.
 - The message the agent receives carries `Device:` and `Browser control:`
   lines after the page URL; the browser tool binding uses the real Chrome
   target id (`chrome.debugger.getTargets()`, read-only) with target `node`,
-  the configured node and browser profile.
+  the configured node and browser profile. A bound send also carries a
+  `Browser action:` line: call the browser tool directly and omit route
+  overrides; do not inspect gateway config or rediscover the route unless a
+  browser call fails.
 
 ## Verification
 

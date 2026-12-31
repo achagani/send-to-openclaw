@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validatePrompt, validateRouting, composeMessage, buildContextAttachments, buildSendRequest,
-  browserToolBinding, detectClientEnvironment, resolveDeviceIdentity, deviceSummaryText, deviceMessageLines,
+  browserToolBinding, browserActionMessageLines, detectClientEnvironment, resolveDeviceIdentity, deviceSummaryText, deviceMessageLines,
   threadUrl, summarizeAgents, summarizeSessions, imageAttachment, safeFileName, LIMITS,
   EFFORT_LEVELS, EFFORT_LABELS, PERMISSION_MODES, PERMISSION_LABELS, PERMISSION_HINTS,
   messageText, stripComposerFooter, normalizeHistory, validateSelectors, summarizeModels,
@@ -72,7 +72,20 @@ test('new send uses sessions.create with key, idempotency, and attachments', () 
   assert.equal(built.params.idempotencyKey, 'idem-1');
   assert.equal(built.params.attachments.length, 2);
   assert.deepEqual(built.params.toolBindings.browser, { kind: 'tab', tabId: 42, target: 'host', profile: 'contabo-headed', targetId: 'AEA83B774F7C1AEE1AEE41E534EFBCFF' });
+  assert.match(built.message, /Browser action: the source tab is already bound for this run\./);
+  assert.match(built.message, /omit target, node, profile and targetId/);
   assert.equal(built.sessionKey, 'browser-test-key');
+});
+
+test('browser action guidance is present only with a tab binding', () => {
+  assert.deepEqual(browserActionMessageLines(null), []);
+  const binding = browserToolBinding({ tabId: 7, profile: 'do-workstation', target: 'node', node: 'omarchy-workstation', targetId: 'ABC123' });
+  assert.equal(browserActionMessageLines(binding).length, 1);
+  const bound = composeMessage({ prompt: 'Open roles', page, options: {}, browserBinding: binding });
+  const unbound = composeMessage({ prompt: 'Open roles', page, options: {} });
+  assert.match(bound, /Call the browser tool directly for page actions/);
+  assert.match(bound, /Do not inspect gateway configuration or rediscover the route/);
+  assert.doesNotMatch(unbound, /Browser action:/);
 });
 
 test('node browser binding carries the node and requires a real targetId', () => {

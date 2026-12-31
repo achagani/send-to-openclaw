@@ -122,7 +122,10 @@ The extension uses the `debugger` permission only to read Chrome's target ids
 - Toolbar icon or `Alt+Shift+S` opens the same composer.
 - Review the context chips, write a prompt, pick the agent and thread destination, then
   click **Send**. The panel shows the device line, and the sent message carries the
-  `Device:` and `Browser control:` lines after the page URL.
+  `Device:` and `Browser control:` lines after the page URL. When a tab binding is
+  available, a `Browser action:` line tells the agent that the source tab is already
+  bound, so it can call the browser tool directly without inspecting gateway
+  configuration or rediscovering the node, profile or target id.
 - After success, use **Open thread ↗** or **Ask another**.
 
 ## Development checks
