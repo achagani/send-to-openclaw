@@ -8,13 +8,15 @@ import {
   GatewayProtocolRequestError,
 } from "@openclaw/gateway-client/browser";
 import { PROTOCOL_VERSION } from "@openclaw/gateway-protocol/version";
-import { LIMITS, buildSendRequest, browserToolBinding, summarizeAgents, summarizeSessions, threadUrl, imageAttachment, messageText, normalizeHistory, summarizeModels, validateSelectors, normalizePendingInputs } from "./shared.js";
+import { LIMITS, buildSendRequest, browserToolBinding, detectClientEnvironment, resolveDeviceIdentity, summarizeAgents, summarizeSessions, threadUrl, imageAttachment, messageText, normalizeHistory, summarizeModels, validateSelectors, normalizePendingInputs } from "./shared.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
 
 const DEFAULTS = {
   gatewayUrl: "",
   controlUiUrl: "",
+  deviceName: "",
+  browserBindingNode: "",
   browserBindingProfile: "contabo-headed",
   agentId: "main",
   // Read allows agent/thread discovery; write allows creating and sending chats.
@@ -609,6 +611,30 @@ function assertAttachmentLimits(attachments, policy) {
   }
 }
 
+// ---------------------------------------------------------------- device
+
+function currentEnvironment() {
+  const nav = globalThis.navigator || {};
+  const data = nav.userAgentData || null;
+  return detectClientEnvironment({
+    userAgent: nav.userAgent || "",
+    platform: nav.platform || "",
+    uaPlatform: data?.platform || "",
+  });
+}
+
+async function resolveTabTargetId(tabId) {
+  try {
+    const getTargets = ext.debugger?.getTargets;
+    if (!getTargets) return "";
+    const targets = await getTargets();
+    const match = (Array.isArray(targets) ? targets : []).find((t) => t && t.tabId === tabId && typeof t.id === "string" && t.id);
+    return match ? match.id : "";
+  } catch {
+    return "";
+  }
+}
+
 // -------------------------------------------------------------------- send
 
 async function send(input = {}) {
@@ -635,6 +661,20 @@ async function send(input = {}) {
     selection: options.includeSelection ? captured.selection : "",
     pageText: options.includePageText ? captured.content : "",
   };
+  const environment = currentEnvironment();
+  const device = resolveDeviceIdentity({ config: cfg, environment });
+  const bindingNode = String(cfg.browserBindingNode || "").trim();
+  const bindingProfile = String(cfg.browserBindingProfile || "").trim() || "contabo-headed";
+  const targetId = await resolveTabTargetId(tab.id);
+  const browserBinding = targetId
+    ? browserToolBinding({
+        tabId: tab.id,
+        profile: bindingProfile,
+        target: bindingNode ? "node" : "host",
+        node: bindingNode,
+        targetId,
+      })
+    : undefined;
   const built = buildSendRequest({
     prompt: input.prompt || "",
     page,
@@ -642,12 +682,10 @@ async function send(input = {}) {
     agentId,
     destination,
     sessionKey: input.sessionKey || input.threadKey || "",
-    browserBinding: browserToolBinding({
-      tabId: tab.id,
-      profile: cfg.browserBindingProfile || "contabo-headed",
-    }),
+    browserBinding,
     idempotencyKey: input.idempotencyKey || crypto.randomUUID(),
     queueMode: input.queueMode,
+    device,
   });
 
   const { client, hello } = await ensureConnected();
@@ -706,7 +744,7 @@ async function send(input = {}) {
       agentId,
       message: built.message,
       ...(built.attachments.length ? { attachments: built.attachments } : {}),
-      toolBindings: built.params.toolBindings,
+      ...(built.params.toolBindings ? { toolBindings: built.params.toolBindings } : {}),
       idempotencyKey: built.params.idempotencyKey,
     };
     if (built.method !== "sessions.create" && built.params.queueMode) sendParams.queueMode = built.params.queueMode;
@@ -842,11 +880,14 @@ async function statusNow() {
   const cfg = await getConfig();
   const identity = await loadIdentity();
   const stored = await tokenStore.load({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" });
+  const environment = currentEnvironment();
   return {
     ok: true,
     paired: Boolean(stored?.token),
     clientId: CLIENT.id,
     deviceId: identity.deviceId.slice(0, 12),
+    environment,
+    device: resolveDeviceIdentity({ config: cfg, environment }),
     gatewayUrl: cfg.gatewayUrl,
     controlUiUrl: cfg.controlUiUrl || "",
     agentId: cfg.agentId || "main",
@@ -855,6 +896,48 @@ async function statusNow() {
     origin: ext.runtime.getURL("").replace(/\/$/, ""),
     lastError,
   };
+}
+
+async function requestScopeUpgrade(input = {}) {
+  try {
+    const cfg = await getConfig();
+    const requested = (Array.isArray(input.scopes) && input.scopes.length ? input.scopes : (Array.isArray(cfg.scopes) ? cfg.scopes : []))
+      .map((scope) => String(scope).trim())
+      .filter(Boolean);
+    if (!requested.length) return { ok: false, error: "No scopes to request." };
+    const { client } = await ensureConnected();
+    const result = await client.request("device.scopes.requestUpgrade", { scopes: requested });
+    const requestId = String(result?.requestId || "");
+    if (!requestId) return { ok: false, error: "The gateway did not return a scope upgrade request id." };
+    return { ok: true, requestId, scopes: requested };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code, requestId: info.requestId };
+  }
+}
+
+async function waitScopeUpgrade(input = {}) {
+  try {
+    const requestId = String(input.requestId || "").trim();
+    if (!requestId) return { ok: false, error: "A scope upgrade request id is required." };
+    const { client } = await ensureConnected();
+    const result = await client.request("device.scopes.waitUpgrade", { requestId });
+    const scopes = Array.isArray(result?.scopes) ? result.scopes.map(String) : [];
+    if (String(result?.status || "") === "approved" && scopes.length) {
+      const identity = await loadIdentity();
+      const stored = await tokenStore.load({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator" });
+      if (stored?.token) {
+        await tokenStore.store({ clientId: CLIENT.id, deviceId: identity.deviceId, role: "operator", token: stored.token, scopes });
+      }
+      await setConfig({ scopes });
+      try { live?.client?.stop(); } catch { /* ignore */ }
+      live = null;
+    }
+    return { ok: true, status: String(result?.status || ""), scopes, requestId };
+  } catch (err) {
+    const info = pairError(err);
+    return { ok: false, error: info.message, code: info.code };
+  }
 }
 
 async function pairNow() {
@@ -940,6 +1023,8 @@ async function handleMessage(msg) {
     if (msg?.type === "status") return await statusNow();
     if (msg?.type === "config:set") return { ok: true, config: await setConfig(msg.patch || {}) };
     if (msg?.type === "pair") return await pairNow();
+    if (msg?.type === "scopes:requestUpgrade") return await requestScopeUpgrade(msg);
+    if (msg?.type === "scopes:waitUpgrade") return await waitScopeUpgrade(msg);
     if (msg?.type === "gateway:test") return await probeGateway(String(msg.gatewayUrl || ""));
     if (msg?.type === "forget") {
       const identity = await loadIdentity();

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validatePrompt, validateRouting, composeMessage, buildContextAttachments, buildSendRequest,
-  browserToolBinding, threadUrl, summarizeAgents, summarizeSessions, imageAttachment, safeFileName, LIMITS,
+  browserToolBinding, detectClientEnvironment, resolveDeviceIdentity, deviceSummaryText, deviceMessageLines,
+  threadUrl, summarizeAgents, summarizeSessions, imageAttachment, safeFileName, LIMITS,
   EFFORT_LEVELS, EFFORT_LABELS, PERMISSION_MODES, PERMISSION_LABELS, PERMISSION_HINTS,
   messageText, stripComposerFooter, normalizeHistory, validateSelectors, summarizeModels,
   QUEUE_MODES, QUEUE_MODE_LABELS, normalizeQueueMode, normalizePendingInputs,
@@ -63,15 +64,37 @@ test('long selection is truncated inline with an explicit attachment notice', ()
 });
 
 test('new send uses sessions.create with key, idempotency, and attachments', () => {
-  const binding = browserToolBinding({ tabId: 42, profile: 'contabo-headed' });
+  const binding = browserToolBinding({ tabId: 42, profile: 'contabo-headed', target: 'host', targetId: 'AEA83B774F7C1AEE1AEE41E534EFBCFF' });
   const built = buildSendRequest({ prompt: 'Summarize this', page, options: { includeSelection: true, includePageText: true }, agentId: 'agent-default', destination: 'new', idempotencyKey: 'idem-1', key: 'browser-test-key', browserBinding: binding });
   assert.equal(built.method, 'sessions.create');
   assert.equal(built.params.agentId, 'agent-default');
   assert.equal(built.params.key, 'browser-test-key');
   assert.equal(built.params.idempotencyKey, 'idem-1');
   assert.equal(built.params.attachments.length, 2);
-  assert.deepEqual(built.params.toolBindings.browser, { kind: 'tab', tabId: 42, target: 'host', profile: 'contabo-headed', targetId: 'browser-copilot-42' });
+  assert.deepEqual(built.params.toolBindings.browser, { kind: 'tab', tabId: 42, target: 'host', profile: 'contabo-headed', targetId: 'AEA83B774F7C1AEE1AEE41E534EFBCFF' });
   assert.equal(built.sessionKey, 'browser-test-key');
+});
+
+test('node browser binding carries the node and requires a real targetId', () => {
+  const binding = browserToolBinding({ tabId: 7, profile: 'do-workstation', target: 'node', node: 'omarchy-workstation', targetId: 'AEA83B774F7C1AEE1AEE41E534EFBCFF' });
+  assert.deepEqual(binding, { kind: 'tab', tabId: 7, target: 'node', node: 'omarchy-workstation', profile: 'do-workstation', targetId: 'AEA83B774F7C1AEE1AEE41E534EFBCFF' });
+  assert.throws(() => browserToolBinding({ tabId: 7, profile: 'do-workstation', target: 'node', targetId: 'X' }), /needs a node/);
+  assert.throws(() => browserToolBinding({ tabId: 7, profile: 'do-workstation', target: 'host', node: 'omarchy-workstation', targetId: 'X' }), /cannot include a node/);
+  assert.throws(() => browserToolBinding({ tabId: 7, profile: 'do-workstation' }), /targetId is required/);
+});
+
+test('device identity is detected, resolved, and written into the message', () => {
+  const environment = detectClientEnvironment({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.7499.40 Safari/537.36', platform: 'Linux x86_64', uaPlatform: 'Linux' });
+  assert.deepEqual(environment, { browser: 'Chrome', browserVersion: '143.0.7499.40', os: 'Linux' });
+  const device = resolveDeviceIdentity({ config: { deviceName: 'omarchy-workstation', browserBindingNode: 'omarchy-workstation', browserBindingProfile: 'do-workstation' }, environment });
+  assert.equal(device.name, 'omarchy-workstation');
+  assert.equal(deviceSummaryText(device), 'omarchy-workstation · node omarchy-workstation · Chrome 143.0.7499.40 · profile do-workstation');
+  assert.deepEqual(deviceMessageLines(device), ['Device: omarchy-workstation · Linux · Chrome 143.0.7499.40', 'Browser control: node omarchy-workstation · profile do-workstation']);
+  const message = composeMessage({ prompt: 'Summarize.', page, options: { includeSelection: false }, attachments: [], device });
+  assert.match(message, /\nDevice: omarchy-workstation · Linux · Chrome 143\.0\.7499\.40\nBrowser control: node omarchy-workstation · profile do-workstation/);
+  const built = buildSendRequest({ prompt: 'Summarize.', page, options: { includeSelection: false }, agentId: 'agent-default', destination: 'new', idempotencyKey: 'idem-3', key: 'browser-device-key', device });
+  assert.match(built.message, /Device: omarchy-workstation/);
+  assert.match(built.message, /Browser control: node omarchy-workstation/);
 });
 
 test('existing send uses chat.send with followup queue mode', () => {

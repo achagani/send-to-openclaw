@@ -26,10 +26,13 @@ async function renderStatus() {
     $("statusGrid").textContent = "Status unavailable";
     return;
   }
+  const device = st.device || {};
+  const deviceText = [device.name, device.node ? `node ${device.node}` : "", device.browser, device.profile ? `profile ${device.profile}` : ""].filter(Boolean).join(" · ");
   const rows = [
     ["paired", st.paired ? "yes" : "no"],
     ["gateway", st.gatewayUrl || "(not set)"],
     ["client", `${st.clientId} · device ${st.deviceId}…`],
+    ["device", deviceText || "(not set)"],
     ["scopes", (st.scopes || []).join(", ") || "(none)"],
     ["origin", st.origin],
     ["bootstrap token", st.bootstrapTokenPresent ? "still stored" : "cleared"],
@@ -61,6 +64,8 @@ async function loadConfig() {
   const { config } = await ext.runtime.sendMessage({ type: "config:get" });
   $("gatewayUrl").value = config.gatewayUrl || "";
   $("controlUiUrl").value = config.controlUiUrl || "";
+  $("deviceName").value = config.deviceName || "";
+  $("browserBindingNode").value = config.browserBindingNode || "";
   $("browserBindingProfile").value = config.browserBindingProfile || "contabo-headed";
   $("agentId").value = config.agentId || "main";
   $("scopes").value = (config.scopes || []).join(", ");
@@ -142,6 +147,8 @@ $("connect").addEventListener("click", async () => {
   const patch = {
     gatewayUrl: url,
     controlUiUrl: cleanUrl($("controlUiUrl").value),
+    deviceName: $("deviceName").value.trim(),
+    browserBindingNode: $("browserBindingNode").value.trim(),
     browserBindingProfile: $("browserBindingProfile").value.trim() || "contabo-headed",
     agentId: $("agentId").value.trim() || "main",
     token: $("token").value.trim(),
@@ -232,9 +239,63 @@ $("reset").addEventListener("click", async () => {
 
 $("agentId").addEventListener("change", saveAdvanced);
 $("scopes").addEventListener("change", saveAdvanced);
+$("deviceName").addEventListener("change", saveAdvanced);
+$("browserBindingNode").addEventListener("change", saveAdvanced);
+$("browserBindingProfile").addEventListener("change", saveAdvanced);
+
+const SCOPE_UPGRADE_KEY = "s2ocScopeUpgrade";
+
+function showScopeUpgradePending(requestId) {
+  $("scopeUpgradeCheck").classList.remove("hidden");
+  say("scopeUpgradeStatus", `Pending approval. Run on the Gateway host: openclaw devices approve ${requestId}`, "ok");
+}
+
+async function loadScopeUpgradeState() {
+  const stored = await ext.storage.local.get(SCOPE_UPGRADE_KEY);
+  const requestId = stored?.[SCOPE_UPGRADE_KEY];
+  if (requestId) showScopeUpgradePending(requestId);
+}
+
+$("scopeUpgrade").addEventListener("click", async () => {
+  const scopes = $("scopes")
+    .value.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  say("scopeUpgradeStatus", "Requesting…");
+  const res = await ext.runtime.sendMessage({ type: "scopes:requestUpgrade", scopes });
+  if (!res?.ok) {
+    say("scopeUpgradeStatus", res?.error || "Could not request a scope upgrade.", "err");
+    return;
+  }
+  await ext.storage.local.set({ [SCOPE_UPGRADE_KEY]: res.requestId });
+  showScopeUpgradePending(res.requestId);
+});
+
+$("scopeUpgradeCheck").addEventListener("click", async () => {
+  const stored = await ext.storage.local.get(SCOPE_UPGRADE_KEY);
+  const requestId = stored?.[SCOPE_UPGRADE_KEY];
+  if (!requestId) return;
+  say("scopeUpgradeStatus", "Checking approval…");
+  const res = await ext.runtime.sendMessage({ type: "scopes:waitUpgrade", requestId });
+  if (!res?.ok) {
+    say("scopeUpgradeStatus", res?.error || "Could not check the upgrade.", "err");
+    return;
+  }
+  if (res.status === "approved") {
+    await ext.storage.local.remove(SCOPE_UPGRADE_KEY);
+    $("scopeUpgradeCheck").classList.add("hidden");
+    say("scopeUpgradeStatus", `Approved: ${(res.scopes || []).join(", ")}`, "ok");
+    await renderStatus();
+  } else {
+    say("scopeUpgradeStatus", `Status: ${res.status || "pending"}`, "err");
+  }
+});
 
 async function saveAdvanced() {
   const patch = {
+    deviceName: $("deviceName").value.trim(),
+    browserBindingNode: $("browserBindingNode").value.trim(),
+    browserBindingProfile: $("browserBindingProfile").value.trim() || "contabo-headed",
     agentId: $("agentId").value.trim() || "main",
     scopes: $("scopes")
       .value.split(",")
@@ -253,3 +314,4 @@ if (REPO_URL) {
 
 renderStep3();
 loadConfig();
+loadScopeUpgradeState();

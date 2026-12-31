@@ -164,12 +164,23 @@
         <summary>Advanced</summary>
         <label for="agentId">Agent id</label>
         <input id="agentId" type="text" placeholder="main" autocomplete="off" spellcheck="false" />
-        <label for="browserBindingProfile">Browser tool binding profile</label>
-        <input id="browserBindingProfile" type="text" placeholder="contabo-headed" autocomplete="off" spellcheck="false" />
-        <div class="hint">Gateway profile used for the required browser-copilot tab binding. Keep the Profile that is configured for workstation browser control.</div>
+        <label for="deviceName">Device name</label>
+        <input id="deviceName" type="text" placeholder="omarchy-workstation" autocomplete="off" spellcheck="false" />
+        <div class="hint">Shown in the panel and sent to OpenClaw with each message so the agent knows which device the page came from.</div>
+        <label for="browserBindingNode">OpenClaw node</label>
+        <input id="browserBindingNode" type="text" placeholder="omarchy-workstation" autocomplete="off" spellcheck="false" />
+        <div class="hint">The OpenClaw node (id or name) that runs this browser. Leave empty to bind the browser tool to the gateway host.</div>
+        <label for="browserBindingProfile">Browser profile</label>
+        <input id="browserBindingProfile" type="text" placeholder="do-workstation" autocomplete="off" spellcheck="false" />
+        <div class="hint">OpenClaw browser profile on that node that controls this Chrome (for example do-workstation). Used for the browser tab binding.</div>
         <label for="scopes">Scopes</label>
         <input id="scopes" type="text" placeholder="operator.read, operator.write" autocomplete="off" spellcheck="false" />
-        <div class="hint">Comma separated. <code>operator.write</code> is the minimum that can create a chat with a device token.</div>
+        <div class="hint">Comma separated. <code>operator.write</code> is the minimum that can create a chat with a device token. Add <code>operator.admin</code> to let the agent drive the bound browser tab.</div>
+        <div class="row" style="margin-top:10px">
+          <button id="scopeUpgrade">Request scope upgrade</button>
+          <button id="scopeUpgradeCheck" class="hidden">Check approval</button>
+        </div>
+        <div id="scopeUpgradeStatus" class="status"></div>
         <div id="advStatus" class="status"></div>
         <hr style="border:0;border-top:1px solid var(--line);margin:18px 0" />
         <label>Reset</label>

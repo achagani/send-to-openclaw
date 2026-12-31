@@ -70,6 +70,61 @@ export function imageAttachment({ dataUrl, fileName }) {
   };
 }
 
+export function detectClientEnvironment({ userAgent = '', platform = '', uaPlatform = '' } = {}) {
+  const ua = String(userAgent || '');
+  let match;
+  let browser = '';
+  let browserVersion = '';
+  if ((match = /Edg\/([\d.]+)/.exec(ua))) { browser = 'Edge'; browserVersion = match[1]; }
+  else if ((match = /OPR\/([\d.]+)/.exec(ua))) { browser = 'Opera'; browserVersion = match[1]; }
+  else if ((match = /Firefox\/([\d.]+)/.exec(ua))) { browser = 'Firefox'; browserVersion = match[1]; }
+  else if ((match = /(?:HeadlessChrome|Chrome)\/([\d.]+)/.exec(ua))) { browser = 'Chrome'; browserVersion = match[1]; }
+  else if ((match = /Version\/([\d.]+)/.exec(ua)) && /Safari\//.test(ua)) { browser = 'Safari'; browserVersion = match[1]; }
+  let os = String(uaPlatform || '').trim();
+  if (!os) {
+    if (/CrOS/.test(ua)) os = 'ChromeOS';
+    else if (/Android/i.test(ua)) os = 'Android';
+    else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+    else if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+  }
+  if (!os) os = String(platform || '').trim() || 'Unknown OS';
+  return { browser: browser || 'Browser', browserVersion, os };
+}
+
+export function resolveDeviceIdentity({ config = {}, environment = {} } = {}) {
+  const env = environment || {};
+  const os = String(env.os || '').trim();
+  const browser = [env.browser, env.browserVersion].map((value) => String(value || '').trim()).filter(Boolean).join(' ');
+  const node = String(config.browserBindingNode || '').trim();
+  const profile = String(config.browserBindingProfile || '').trim();
+  const configured = String(config.deviceName || '').trim();
+  const name = configured || [os, browser].filter(Boolean).join(' ') || 'Unknown device';
+  return { name, os, browser, node, profile };
+}
+
+export function deviceSummaryText(device = {}) {
+  const parts = [
+    String(device.name || '').trim(),
+    String(device.node || '').trim() ? `node ${String(device.node).trim()}` : '',
+    String(device.browser || '').trim(),
+    String(device.profile || '').trim() ? `profile ${String(device.profile).trim()}` : '',
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+export function deviceMessageLines(device = {}) {
+  const lines = [];
+  const deviceParts = [device.name, device.os, device.browser].map((value) => String(value || '').trim()).filter(Boolean);
+  if (deviceParts.length) lines.push(`Device: ${deviceParts.join(' · ')}`);
+  const controlParts = [];
+  if (String(device.node || '').trim()) controlParts.push(`node ${String(device.node).trim()}`);
+  if (String(device.profile || '').trim()) controlParts.push(`profile ${String(device.profile).trim()}`);
+  if (controlParts.length) lines.push(`Browser control: ${controlParts.join(' · ')}`);
+  return lines;
+}
+
 export function validatePrompt(prompt) {
   const value = String(prompt || '').trim();
   if (!value) return { ok: false, error: 'Add a prompt before sending.' };
@@ -101,8 +156,9 @@ export function buildContextAttachments({ page = {}, options = {} }) {
   return attachments;
 }
 
-export function composeMessage({ prompt, page = {}, options = {}, attachments = [] }) {
+export function composeMessage({ prompt, page = {}, options = {}, attachments = [], device = null }) {
   const lines = [String(prompt || '').trim(), '', '---', `Source: ${page.title || hostOf(page.url) || 'Untitled page'}`, page.url || '(URL unavailable)'];
+  if (device) lines.push(...deviceMessageLines(device));
   const host = hostOf(page.url) || 'page';
   if (options.includeSelection && page.selection) {
     const part = truncateText(page.selection, LIMITS.selectionInline);
@@ -136,15 +192,22 @@ export function threadUrl({ gatewayUrl, controlUiUrl, sessionKey, agentId }) {
   return `${base}/chat?${query.toString()}`;
 }
 
-export function browserToolBinding({ tabId, profile = "contabo-headed", target = "host", targetId } = {}) {
+export function browserToolBinding({ tabId, profile = "contabo-headed", target = "host", node = "", targetId } = {}) {
   const numeric = Number(tabId);
   const safeTabId = Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : 0;
+  const routeNode = String(node || "").trim();
+  const routeTarget = String(target || "host").trim() || "host";
+  if (routeTarget === "node" && !routeNode) throw new Error('browserToolBinding: target "node" needs a node id or name.');
+  if (routeTarget === "host" && routeNode) throw new Error('browserToolBinding: a host binding cannot include a node.');
+  const resolvedTargetId = String(targetId || "").trim();
+  if (!resolvedTargetId) throw new Error('browserToolBinding: a real tab targetId is required.');
   return {
     kind: "tab",
     tabId: safeTabId,
-    target,
+    target: routeTarget,
+    ...(routeNode ? { node: routeNode } : {}),
     profile: String(profile || "contabo-headed"),
-    targetId: String(targetId || `browser-copilot-${safeTabId}`),
+    targetId: resolvedTargetId,
   };
 }
 
@@ -163,13 +226,13 @@ export function normalizeQueueMode(value) {
   return mode;
 }
 
-export function buildSendRequest({ prompt, page, options, agentId, destination, sessionKey, key, idempotencyKey, browserBinding, queueMode }) {
+export function buildSendRequest({ prompt, page, options, agentId, destination, sessionKey, key, idempotencyKey, browserBinding, queueMode, device }) {
   const promptCheck = validatePrompt(prompt);
   if (!promptCheck.ok) throw new Error(promptCheck.error);
   const routing = validateRouting({ agentId, destination, sessionKey });
   if (!routing.ok) throw new Error(routing.error);
   const attachments = buildContextAttachments({ page, options });
-  const message = composeMessage({ prompt: promptCheck.value, page, options, attachments });
+  const message = composeMessage({ prompt: promptCheck.value, page, options, attachments, device });
   const common = {
     message,
     ...(attachments.length ? { attachments } : {}),
