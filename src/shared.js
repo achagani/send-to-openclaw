@@ -125,6 +125,13 @@ export function deviceMessageLines(device = {}) {
   return lines;
 }
 
+export function browserActionMessageLines(browserBinding = null) {
+  if (!browserBinding) return [];
+  return [
+    'Browser action: the source tab is already bound for this run. Call the browser tool directly for page actions and omit target, node, profile and targetId. Do not inspect gateway configuration or rediscover the route unless a browser call fails; then report the exact tool error.',
+  ];
+}
+
 export function validatePrompt(prompt) {
   const value = String(prompt || '').trim();
   if (!value) return { ok: false, error: 'Add a prompt before sending.' };
@@ -156,9 +163,10 @@ export function buildContextAttachments({ page = {}, options = {} }) {
   return attachments;
 }
 
-export function composeMessage({ prompt, page = {}, options = {}, attachments = [], device = null }) {
+export function composeMessage({ prompt, page = {}, options = {}, attachments = [], device = null, browserBinding = null }) {
   const lines = [String(prompt || '').trim(), '', '---', `Source: ${page.title || hostOf(page.url) || 'Untitled page'}`, page.url || '(URL unavailable)'];
   if (device) lines.push(...deviceMessageLines(device));
+  lines.push(...browserActionMessageLines(browserBinding));
   const host = hostOf(page.url) || 'page';
   if (options.includeSelection && page.selection) {
     const part = truncateText(page.selection, LIMITS.selectionInline);
@@ -232,7 +240,7 @@ export function buildSendRequest({ prompt, page, options, agentId, destination, 
   const routing = validateRouting({ agentId, destination, sessionKey });
   if (!routing.ok) throw new Error(routing.error);
   const attachments = buildContextAttachments({ page, options });
-  const message = composeMessage({ prompt: promptCheck.value, page, options, attachments, device });
+  const message = composeMessage({ prompt: promptCheck.value, page, options, attachments, device, browserBinding });
   const common = {
     message,
     ...(attachments.length ? { attachments } : {}),

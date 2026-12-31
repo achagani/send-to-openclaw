@@ -21,6 +21,7 @@ check('toolbar action opens side panel listener', !manifest.action.default_popup
 const menuBlock = background.slice(background.indexOf('contextMenus?.onClicked'));
 check('context menu opens composer without immediate send', menuBlock.includes('openComposer') && !menuBlock.includes('await send('));
 check('send payload binds browser tool', background.includes('browserToolBinding') && shared.includes('toolBindings'));
+check('bound sends instruct direct browser action', shared.includes('browserActionMessageLines') && shared.includes('Do not inspect gateway configuration or rediscover the route'));
 check('context menu starts side panel before awaiting storage', menuBlock.indexOf('const opening = openComposer') >= 0 && menuBlock.indexOf('const opening = openComposer') < menuBlock.indexOf('savePendingContext'));
 check('live selection updates are wired', background.includes('selection:get') && background.includes('context:updated') && js.includes('pollSelection') && js.includes('context:updated'));
 check('composer has explicit prompt label and textarea', html.includes('for="prompt"') && html.includes('<textarea id="prompt"'));
