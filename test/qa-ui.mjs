@@ -660,6 +660,25 @@ try {
   assert.equal(reset.turns, 0);
   assert.equal(reset.destination, 'new');
   assert.equal(reset.threadRowHidden, true);
+  const zoom = await evaluate(`(async () => {
+    const fire = (key, code) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, ctrlKey:true, bubbles:true, cancelable:true }));
+    const read = () => ({ zoom:document.documentElement.style.zoom, label:document.getElementById('zoomReset').textContent, hidden:document.getElementById('zoomReset').hidden });
+    fire('=', 'Equal'); const equals = read();
+    fire('+', 'NumpadAdd'); const plus = read();
+    fire('-', 'Minus'); const minus = read();
+    fire('0', 'Digit0'); const resetZoom = read();
+    await new Promise(r => setTimeout(r, 80));
+    const stored = await chrome.storage.local.get('panelZoom');
+    return { equals, plus, minus, resetZoom, stored:stored.panelZoom };
+  })()`);
+  assert.equal(zoom.equals.zoom, '1.1');
+  assert.equal(zoom.equals.label, '110%');
+  assert.equal(zoom.equals.hidden, false);
+  assert.equal(zoom.plus.zoom, '1.25');
+  assert.equal(zoom.minus.zoom, '1.1');
+  assert.equal(zoom.resetZoom.zoom, '1');
+  assert.equal(zoom.resetZoom.hidden, true);
+  assert.equal(zoom.stored, 100);
 
   async function resetToThread() {
     await evaluate(`(() => {

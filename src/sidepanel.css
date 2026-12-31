@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  --panel-zoom: 1;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --primary: #0b57d0;
@@ -54,9 +55,9 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body {
-  min-width: 300px;
-  height: 100vh;
-  height: 100dvh;
+  min-width: 0;
+  height: calc(100vh / var(--panel-zoom));
+  height: calc(100dvh / var(--panel-zoom));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -129,6 +130,7 @@ a { color: var(--primary); text-underline-position: from-font; }
 .connection-pill::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
 .connection-pill.ok { background: var(--ok-container); color: var(--ok); }
 .connection-pill.err { background: var(--error-container); color: var(--error); }
+.zoom-reset { flex: 0 0 auto; min-height: 28px; padding: 4px 8px; border: 1px solid var(--outline-variant); border-radius: 999px; background: var(--surface-container); color: var(--on-surface-variant); font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .topbar-actions { display: flex; gap: 2px; flex: 0 0 auto; }
 
 .icon-button {
@@ -627,6 +629,35 @@ select:disabled { opacity: 0.6; }
   .queue-item-action:hover:not(:disabled) { background: var(--hover); }
   .stop-button:hover:not(:disabled) { background: var(--hover); }
   .turn-body.md a:hover { color: var(--primary); background: var(--hover); }
+}
+
+html[data-panel-zoom="175"] .connection-pill,
+html[data-panel-zoom="200"] .connection-pill { display: none; }
+html[data-panel-zoom="200"] .brand { display: none; }
+html[data-panel-zoom="200"] .topbar { padding-inline: 8px; gap: 4px; }
+html[data-panel-zoom="200"] .compose-toolbar { flex-wrap: wrap; }
+html[data-panel-zoom="175"] .banner,
+html[data-panel-zoom="200"] .banner {
+  max-height: calc(140px / var(--panel-zoom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-panel-zoom="175"] .context-card,
+html[data-panel-zoom="200"] .context-card {
+  max-height: calc(260px / var(--panel-zoom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+
+@media (max-width: 280px) {
+  .connection-pill { display: none; }
+  .topbar { padding-inline: 8px; gap: 4px; }
+}
+@media (max-width: 220px) {
+  .brand { display: none; }
+  .compose-toolbar { flex-wrap: wrap; }
+  .toolbar-chip { max-width: 100%; }
 }
 
 @media (max-width: 360px) {

@@ -25,6 +25,8 @@ check('bound sends instruct direct browser action', shared.includes('browserActi
 check('context menu starts side panel before awaiting storage', menuBlock.indexOf('const opening = openComposer') >= 0 && menuBlock.indexOf('const opening = openComposer') < menuBlock.indexOf('savePendingContext'));
 check('live selection updates are wired', background.includes('selection:get') && background.includes('context:updated') && js.includes('pollSelection') && js.includes('context:updated'));
 check('composer has explicit prompt label and textarea', html.includes('for="prompt"') && html.includes('<textarea id="prompt"'));
+check('panel has a zoom reset control', html.includes('id="zoomReset"') && css.includes('.zoom-reset'));
+check('panel zoom supports keyboard shortcuts', js.includes('panelZoomCommand') && js.includes('initPanelZoom'));
 check('composer shows page and selection previews', html.includes('id="pageTitle"') && html.includes('id="selectionPreview"'));
 check('composer explains what will be sent', html.includes('id="includedSummary"') && html.includes('id="refreshContext"'));
 check('composer has page text and screenshot options', html.includes('id="includePageText"') && html.includes('id="includeScreenshot"'));

@@ -121,6 +121,9 @@ The extension uses the `debugger` permission only to read Chrome's target ids
 
 - Right-click a page or selection → **Send to OpenClaw…** opens the side-panel composer.
 - Toolbar icon or `Alt+Shift+S` opens the same composer.
+- Zoom the panel with `Ctrl`/`Cmd` `+` and `Ctrl`/`Cmd` `-`; `Ctrl`/`Cmd` `0`
+  resets to 100%. The `=` key and numpad equivalents work too. Zoom is saved
+  between uses; the percentage badge in the header resets it when clicked.
 - Review the context chips, write a prompt, pick the agent and thread destination, then
   click **Send**. The panel shows the device line, and the sent message carries the
   `Device:` and `Browser control:` lines after the page URL. When a tab binding is

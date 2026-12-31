@@ -93,13 +93,14 @@ try {
       title:document.title, readyState:document.readyState,
       hasRoot:Boolean(document.querySelector('main')), bodyLen:document.documentElement.outerHTML.length,
       vw:innerWidth, scrollW:document.documentElement.scrollWidth, clientW:document.documentElement.clientWidth,
+      zoom:document.documentElement.style.zoom || '1', zoomLabel:document.getElementById('zoomReset')?.textContent || '',
       overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
       offenders, contrasts,
     };
   })()`;
 
   const results = [];
-  async function capture(page, scheme, width, height, selectors) {
+  async function capture(page, scheme, width, height, selectors, zoom = 100) {
     const { targetId } = await call('Target.createTarget', { url: `chrome-extension://${loaded.id}/${page}` });
     const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
     await call('Runtime.enable', {}, sessionId);
@@ -116,6 +117,14 @@ try {
       await new Promise(r => setTimeout(r, 100));
     }
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:false }, sessionId);
+    if (page === 'sidepanel.html') {
+      await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key:'0', code:'Digit0', ctrlKey:true, bubbles:true, cancelable:true }))`);
+      for (let i=0; i<10; i++) {
+        const current = await evaluate(`Math.round(Number(document.documentElement.style.zoom || 1) * 100)`);
+        if (current >= zoom) break;
+        await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key:'=', code:'Equal', ctrlKey:true, bubbles:true, cancelable:true }))`);
+      }
+    }
     await new Promise(r => setTimeout(r, 250));
     const audit = await evaluate(auditSource(selectors));
     assert.equal(audit.title.includes('Send to OpenClaw'), true);
@@ -126,7 +135,8 @@ try {
     assert.equal(audit.overflow, 0, JSON.stringify(audit.offenders));
     for (const pair of audit.contrasts) assert.ok(pair.ratio >= 4.5, `${page} ${scheme} ${pair.selector}: ${pair.ratio}`);
     const shot = await call('Page.captureScreenshot', { format:'png', captureBeyondViewport:false }, sessionId);
-    const name = `${page.replace('.html','')}-${scheme}-${width}.png`;
+    if (page === 'sidepanel.html') assert.equal(Math.round(Number(audit.zoom) * 100), zoom);
+    const name = `${page.replace('.html','')}-${scheme}-${width}${zoom === 100 ? '' : `-zoom${zoom}`}.png`;
     fs.writeFileSync(path.join(outDir, name), Buffer.from(shot.data, 'base64'));
     results.push({ file:name, ...audit });
     await call('Target.closeTarget', { targetId });
@@ -137,6 +147,8 @@ try {
     await capture('sidepanel.html', scheme, 400, 900, panelSelectors);
     await capture('sidepanel.html', scheme, 320, 800, panelSelectors);
   }
+  await capture('sidepanel.html', 'light', 400, 900, panelSelectors, 150);
+  await capture('sidepanel.html', 'dark', 320, 800, panelSelectors, 200);
   const optionSelectors = ['h1','.sub','.step h2','.badge','label','.hint','button'];
   for (const scheme of ['light','dark']) await capture('options.html', scheme, 720, 1100, optionSelectors);
   console.log(JSON.stringify({ ok:true, extensionId:loaded.id, results }, null, 2));
