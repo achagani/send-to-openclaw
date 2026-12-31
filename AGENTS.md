@@ -63,7 +63,9 @@ check, or per script.
 - Scope changes on a paired device go through
   `device.scopes.requestUpgrade` / `device.scopes.waitUpgrade` (extension
   messages `scopes:requestUpgrade` / `scopes:waitUpgrade`); the gateway admin
-  approves the pending request.
+  approves the pending request. Approved upgrades return a rotated device
+  token; `ScopeUpgradeService` persists that token and the scopes, including
+  when the check runs after a service-worker restart.
 - The message the agent receives carries `Device:` and `Browser control:`
   lines after the page URL; the browser tool binding uses the real Chrome
   target id (`chrome.debugger.getTargets()`, read-only) with target `node`,

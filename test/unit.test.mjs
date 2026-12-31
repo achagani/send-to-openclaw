@@ -9,6 +9,7 @@ import {
   QUEUE_MODES, QUEUE_MODE_LABELS, normalizeQueueMode, normalizePendingInputs,
 } from '../src/shared.js';
 import { parseInline, parseMarkdown } from '../src/markdown.js';
+import { ScopeUpgradeService } from '../src/scope-upgrade.js';
 
 const page = {
   url: 'https://example.com/article',
@@ -340,4 +341,45 @@ test('block markdown parses headings, lists, code, quotes, rules and tables', ()
   assert.deepEqual(blocks[7].header.map((c) => c[0].text), ['Name', 'Value']);
   assert.equal(blocks[7].rows[0][1][0].text, '1');
   assert.deepEqual(parseMarkdown(''), []);
+});
+
+test('scope upgrades persist the rotated device token through the request/check flow', async () => {
+  const records = new Map();
+  const tokenStore = {
+    store: async record => { records.set(record.deviceId, record); },
+  };
+  let reconnects = 0;
+  const approvedScopes = [];
+  const client = { request: async (method) => method === 'device.scopes.requestUpgrade'
+    ? { requestId: 'upgrade-1' }
+    : { status: 'approved', requestId: 'upgrade-1', deviceToken: 'rotated-device-token', scopes: ['operator.read', 'operator.write', 'operator.admin'] } };
+  const service = new ScopeUpgradeService({ tokenStore, reconnect: () => { reconnects += 1; }, onApproved: async scopes => { approvedScopes.push(scopes); } });
+  const binding = { clientId: 'client', deviceId: 'device', role: 'operator' };
+  const requested = await service.request({ client, binding, scopes: ['operator.read', 'operator.write', 'operator.admin'] });
+  assert.equal(requested.requestId, 'upgrade-1');
+  const result = await service.wait({ client, binding, requestId: 'upgrade-1' });
+  assert.equal(result.status, 'approved');
+  assert.equal(records.get('device').token, 'rotated-device-token');
+  assert.deepEqual(records.get('device').scopes, ['operator.read', 'operator.write', 'operator.admin']);
+  assert.equal(reconnects, 1);
+  assert.deepEqual(approvedScopes, [['operator.read', 'operator.write', 'operator.admin']]);
+});
+
+test('scope upgrade check after a worker restart still persists rotated credentials', async () => {
+  const records = new Map();
+  const tokenStore = { store: async record => { records.set(record.deviceId, record); } };
+  let reconnects = 0;
+  const client = { request: async () => ({ status: 'approved', requestId: 'upgrade-2', deviceToken: 'replacement-token', scopes: ['operator.read', 'operator.write'] }) };
+  const service = new ScopeUpgradeService({ tokenStore, reconnect: () => { reconnects += 1; } });
+  const binding = { clientId: 'client', deviceId: 'device-2', role: 'operator' };
+  const result = await service.wait({ client, binding, requestId: 'upgrade-2' });
+  assert.equal(result.status, 'approved');
+  assert.equal(records.get('device-2').token, 'replacement-token');
+  assert.equal(reconnects, 1);
+});
+
+test('approved scope upgrade without rotated credentials is rejected', async () => {
+  const service = new ScopeUpgradeService({ tokenStore: { store: async () => { throw new Error('must not store'); } }, reconnect: () => {} });
+  const client = { request: async () => ({ status: 'approved', requestId: 'upgrade-3', scopes: ['operator.read'] }) };
+  await assert.rejects(service.wait({ client, binding: { clientId: 'client', deviceId: 'device-3', role: 'operator' }, requestId: 'upgrade-3' }), /did not return rotated credentials/);
 });
